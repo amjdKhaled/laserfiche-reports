@@ -16,7 +16,9 @@ internal static class RepositoryReadSession
         path.StartsWithSegments("/api/ingestion") ||
         path.StartsWithSegments("/api/recycle-bin") ||
         path.StartsWithSegments("/api/recycle") ||
-        path.StartsWithSegments("/api/audit-trail");
+        path.StartsWithSegments("/api/audit-trail") ||
+        // Saved chats hold answers and document names: the same sign-in and Reports access as the reports.
+        path.StartsWithSegments("/api/chats");
 
     internal static async Task<bool> IsAuthorizedAsync(HttpContext context,
         RepositoryDescriptor repository, ISessionCredentialStore sessions, CancellationToken ct)

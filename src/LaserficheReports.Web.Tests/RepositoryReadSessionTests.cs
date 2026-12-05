@@ -66,7 +66,8 @@ public sealed class RepositoryReadSessionTests
         {
             "/api/reports/chat", "/api/reports/documents", "/api/reports/laserfiche-links",
             "/api/laserfiche/documents/475/pages/1/image", "/api/laserfiche/repository",
-            "/api/ingestion/laserfiche/475", "/api/recycle-bin/entries", "/api/audit-trail/reports"
+            "/api/ingestion/laserfiche/475", "/api/recycle-bin/entries", "/api/audit-trail/reports",
+            "/api/chats", "/api/chats/0f8fad5b-d9cb-469f-a165-70867728950e"
         })
             Assert.True(RepositoryReadSession.IsRepositoryReadPath(new PathString(path)), path);
         Assert.False(RepositoryReadSession.IsRepositoryReadPath(new PathString("/api/session/login")));

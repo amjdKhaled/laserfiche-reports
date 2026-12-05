@@ -238,6 +238,13 @@ body,input,button,textarea,select{font-family:var(--isb-font)}
 .shell .answer-action{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 13px;border:1px solid var(--isb-border);border-radius:999px;background:var(--isb-surface);color:var(--isb-blue);font:inherit;font-size:13px;font-weight:500;white-space:nowrap;cursor:pointer}
 .shell .answer-action .icon{width:15px;height:15px}
 .shell .answer-action:hover,.shell .answer-action[aria-expanded=true]{background:var(--isb-tint);border-color:var(--isb-blue)}
+/* A saved answer read back from the server (2026-12-03): its date and «تحديث النتيجة», between the card head and the report. */
+.shell .saved-note{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 16px 10px;padding:8px 12px;border:1px solid var(--isb-border);border-radius:10px;background:var(--isb-warning-bg);color:var(--isb-ink);font-size:12.5px;line-height:1.7}
+.shell .saved-note-text{flex:1;min-width:220px}
+.shell .saved-note .answer-action{height:30px;padding:0 11px;font-size:12px}
+.shell .saved-note .answer-action:disabled{opacity:.55;cursor:default}
+.shell .saved-note-error{flex-basis:100%;color:var(--isb-warning);font-weight:500}
+.shell .message.assistant:not(.answer-card) .saved-note{margin:10px 0 0}
 .shell .message.answer-card .bubble{padding:16px 18px 18px;border:0;border-top:1px solid var(--isb-border-soft);border-radius:0;box-shadow:none}
 .shell .message.answer-card .bubble[hidden]{display:none}
 .shell .answer-card .report-body h2{margin:4px 0 12px;font-size:17px}

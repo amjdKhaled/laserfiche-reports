@@ -98,6 +98,18 @@ builder.Services.AddHttpClient("ReportsGraph", client =>
     AllowAutoRedirect = false,
     UseProxy = false
 });
+// Who may use Reports in a repository: the Admin Portal's "Reports" switch (PortalAccess.cs).
+builder.Services.AddOptions<PortalAccessOptions>().Bind(builder.Configuration.GetSection(PortalAccessOptions.Section));
+builder.Services.AddHttpClient(PortalAccessClient.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+{
+    AllowAutoRedirect = false,
+    UseCookies = false,
+    UseProxy = false
+});
+builder.Services.AddSingleton<IPortalAccessClient, PortalAccessClient>();
+// Saved chats per account on the server (ChatHistory.cs).
+builder.Services.AddOptions<ChatHistoryOptions>().Bind(builder.Configuration.GetSection(ChatHistoryOptions.Section));
+builder.Services.AddSingleton<ChatHistoryStore>();
 
 var app = builder.Build();
 var startedAtUtc = DateTimeOffset.UtcNow;
@@ -140,6 +152,12 @@ app.Logger.LogInformation(
     File.Exists(localSettingsPath),
     !string.IsNullOrWhiteSpace(builder.Configuration["Laserfiche:ServerUrl"]),
     builder.Configuration["Laserfiche:RepositoryId"] ?? "(missing)");
+var portalAccess = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<PortalAccessOptions>>().Value;
+if (portalAccess.IsEnabled)
+    app.Logger.LogInformation("Admin Portal access: BaseUrl={BaseUrl}; KeySet={KeySet}; CacheSeconds={CacheSeconds}",
+        portalAccess.BaseUrl, !string.IsNullOrWhiteSpace(portalAccess.Key), portalAccess.CacheSeconds);
+else
+    app.Logger.LogInformation("Admin Portal access: not used (PortalAccess:BaseUrl is empty).");
 
 // This single-machine prototype uses the configured Laserfiche credential.
 // Never serve its document index to a remote browser.
@@ -200,7 +218,8 @@ app.Use(async (context, next) =>
         // Never permit a report or document read to fall through to the
         // machine's disk/service credentials. Validate the completed interactive
         // session before an endpoint can reach the Repository API.
-        if (RepositoryReadSession.IsRepositoryReadPath(context.Request.Path))
+        var readsRepository = RepositoryReadSession.IsRepositoryReadPath(context.Request.Path);
+        if (readsRepository)
         {
             context.Response.Headers.CacheControl = "no-store";
             if (!await RepositoryReadSession.IsAuthorizedAsync(context, repository,
@@ -219,6 +238,18 @@ app.Use(async (context, next) =>
         {
             gate.Release();
             acquired = false;
+        }
+        // The verified account must also hold Reports in this repository (Admin Portal).
+        // Asked after the gate is released, so a slow portal never holds up the session.
+        if (readsRepository)
+        {
+            var access = await ReportsPortalGate.DecideAsync(context, repository,
+                context.RequestServices.GetRequiredService<ISessionCredentialStore>(), context.RequestAborted);
+            if (access != PortalDecision.Allowed)
+            {
+                await ReportsPortalGate.WriteRefusalAsync(context, access);
+                return;
+            }
         }
         await next();
     }
@@ -293,6 +324,7 @@ app.MapGet("/api/app/status", (IConfiguration config) => Results.Ok(new
 }));
 
 app.MapReportSessions();
+app.MapChatHistory();
 app.MapReportSso();
 app.MapReportLinks();
 

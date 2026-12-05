@@ -54,9 +54,12 @@ internal static class ReportSessionEndpoints
         // A stale stored name alone must never make the UI look signed in.
         var bound = await RepositoryReadSession.IsAuthorizedAsync(http, repository, sessions, ct);
         var username = bound ? await sessions.TryGetSignedInUserAsync(ct) : null;
+        // The same Admin Portal answer every repository read gets, so the page can say why
+        // instead of opening reports that would all be refused.
+        PortalDecision? access = bound ? await ReportsPortalGate.DecideAsync(http, repository, sessions, ct) : null;
         return Results.Ok(new { authenticated = bound, username,
             repository = repository.RepositoryId, server = repository.ServerUrl, generation = bound ? http.Session.GetString("ReportsGeneration") : null,
-            sso = ReportSso.Enabled(options.CurrentValue) });
+            sso = ReportSso.Enabled(options.CurrentValue), access = ReportsPortalGate.StatusOf(access) });
     }
 
     internal static async Task<IResult> LoginAsync(LoginRequest request, IRepositoryContext repositories,

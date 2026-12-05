@@ -36,7 +36,8 @@ from spelling import correct_spelling
 from semantic_expansion import SEMANTIC_RULES, language_evidence, contextual_folder_question, deletion_reading, unsupported_bin_constraint
 from name_grounding import ground_entry_name
 from report_reasoning import (PROMPT_VERSION, Extraction, Draft, Review, COMPOSE_SYSTEM,
-                              REVIEW_SYSTEM, invoke_structured, compact_schema, validate_draft, apply_review, StrictModel, Quotation, Finding, REQUEST_ID)
+                              REVIEW_SYSTEM, invoke_structured, compact_schema, validate_draft, apply_review, StrictModel, Quotation, Finding, REQUEST_ID,
+                              model_profile, profile_tokens, ENV_FILE_VALUES)
 
 # Arabic log lines must not fail planning on Windows hosts whose console code page is not Arabic (e.g. cp1252).
 for _stream in (sys.stdout, sys.stderr):
@@ -1410,13 +1411,19 @@ If clarificationContext.selectedOption exists, it is the exact displayed option 
                 SEARCH_REFERENCE + SEMANTIC_FIELDS + clarification_guidance),
                 HumanMessage(content=json.dumps(model_payload, ensure_ascii=False, separators=(",", ":")))]
     def invoke_plan(call_messages, schema, tokens, diagnostics=False):
-        if str(getattr(model, "model", "")).split(":")[0].lower() == "gpt-oss":
-            tokens = max(8192, tokens)
+        profile = model_profile(getattr(model, "model", ""), schema.__name__)
         input_bytes = sum(len(str(m.content).encode("utf-8")) for m in call_messages)
         embed_contract = not interpret_intent
         if embed_contract:
             input_bytes += len(json.dumps(compact_schema(schema.model_json_schema()), ensure_ascii=False).encode("utf-8"))
-        context_size = max(8192, ((input_bytes // 2 + tokens + 2047) // 2048) * 2048) if embed_contract else (8192 if input_bytes < 16000 else 16384)
+        if profile.get("num_ctx"):
+            # One fixed context for every stage: a different num_ctx reloads the model.
+            context_size = profile["num_ctx"]
+            tokens = profile_tokens(profile, tokens, context_size)
+        else:
+            if profile.get("min_tokens"):
+                tokens = max(profile["min_tokens"], tokens)
+            context_size = max(8192, ((input_bytes // 2 + tokens + 2047) // 2048) * 2048) if embed_contract else (8192 if input_bytes < 16000 else 16384)
         remaining = None if budget_seconds is None else budget_seconds - (time.monotonic() - started)
         if remaining is not None and remaining <= 0:
             raise TimeoutError("Planning deadline exhausted")
@@ -1429,7 +1436,8 @@ If clarificationContext.selectedOption exists, it is the exact displayed option 
                                 keep_alive=model.keep_alive,
                                 client_kwargs={"trust_env": False, "timeout": Timeout(remaining, connect=5 if remaining is None else min(5, remaining))})
         trace = ({"stage": schema.__name__, "messages": [{"role": message.type, "content": message.content} for message in call_messages],
-                 "schema": compact_schema(schema.model_json_schema()), "embedSchema": embed_contract, "options": {"num_ctx": context_size, "num_predict": tokens, "temperature": 0}}
+                 "schema": compact_schema(schema.model_json_schema()), "embedSchema": embed_contract, "options": {"num_ctx": context_size, "num_predict": tokens, "temperature": 0, **profile.get("sampling", {}),
+                                                            **({"reasoning": profile["reasoning"]} if "reasoning" in profile else {})}}
                  if trace_path else None)
         call_started = time.monotonic() if trace_path else None
         try:
@@ -1896,6 +1904,18 @@ def parse_options(argv=None):
     parser.add_argument("--planner-timeout-seconds", type=int, default=int(os.environ.get("REPORTS_PLANNER_TIMEOUT_SECONDS", "3600")))
     parser.add_argument("--planner-output-tokens", type=int, default=int(os.environ.get("REPORTS_PLANNER_OUTPUT_TOKENS", "1536")))
     args = parser.parse_args(argv)
+    # The graph's .env wins over the scheduled task's arguments, so settings can
+    # change without Administrator rights (restart the graph to apply).
+    file_values = ENV_FILE_VALUES if argv is None else {}
+    if file_values.get("REPORTS_CHAT_MODEL"):
+        args.model = file_values["REPORTS_CHAT_MODEL"]
+    for key, attr in (("REPORTS_MODEL_TIMEOUT_SECONDS", "model_timeout_seconds"),
+                      ("REPORTS_PLANNER_TIMEOUT_SECONDS", "planner_timeout_seconds"),
+                      ("REPORTS_PLANNER_OUTPUT_TOKENS", "planner_output_tokens")):
+        if file_values.get(key):
+            setattr(args, attr, int(file_values[key]))
+    if os.environ.get("REPORTS_SKIP_PLAN_REVIEW", "").strip().lower() in ("1", "true", "yes", "on"):
+        args.skip_plan_review = True
     if args.model_timeout_seconds != 0 and not 60 <= args.model_timeout_seconds <= 3600:
         parser.error("Model timeout must be 0 (unlimited) or 60..3600 seconds.")
     if (args.planner_timeout_seconds != 0 and not 15 <= args.planner_timeout_seconds <= 3600) or not 256 <= args.planner_output_tokens <= 4096:
@@ -1922,6 +1942,8 @@ def main():
     Handler.review_plans = not args.skip_plan_review
     Handler.model = model
     Handler.graph = build_graph(model, fast=True, review_content=args.review_content)
+    print(f"Model settings: think={os.environ.get('REPORTS_THINK', 'on')} stages={os.environ.get('REPORTS_THINK_STAGES', 'all')} "
+          f"profile={model_profile(args.model)} envFile={'yes' if ENV_FILE_VALUES else 'no'}", flush=True)
     print(f"LangGraph ready on http://127.0.0.1:{args.port}; model={args.model}; planner=live-plan-v7.8; planIntentReview={Handler.review_plans}; modelTimeoutSeconds={args.model_timeout_seconds}; plannerTimeoutSeconds={args.planner_timeout_seconds}; plannerOutputTokens={args.planner_output_tokens}", flush=True)
     ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
 

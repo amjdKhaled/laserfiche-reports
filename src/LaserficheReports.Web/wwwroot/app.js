@@ -1,6 +1,5 @@
 let reportResultsWindow = null;
 const $ = id => document.getElementById(id);
-let storeKey = '';
 let sessionRepository = '';
 let sessionServer = '';
 let sessionGeneration = '';
@@ -15,18 +14,99 @@ let scanKey = '';
 let documentsPage = 1;
 let hasMoreDocuments = false;
 let historySaved = true;
+// Chats are saved on the server per account (2026-12-03): signing in again, the silent sign-in about every
+// 30 minutes and signing out no longer empty the history. The side list arrives without answers; a chat's
+// messages load when it is opened (messages: null until then).
+let historyEnabled = true;
+let historyProblem = '';
+const saveTimers = new Map();
+// Answers read back from the server, as opposed to answered on this page: shown with their date and a refresh button.
+let savedMessages = new WeakSet();
 const activeRequests = new Set();
 // Each chat runs its own question (chat id → its stop controller): a new chat can ask while another is
 // answering, and the stop button stops only the open chat's question (2026-11-03). The server still runs
 // one Laserfiche search at a time per session.
 const runningQuestions = new Map();
 let signingOut = false;
-function save() {
-  // Another chat may still be answering; its waiting message is stored as stopped, so a reload never shows it waiting forever.
-  const stored = chats.slice(0, 30).map(chat => chat.messages.some(message => message.pending) ? { ...chat, messages: chat.messages.map(message =>
-    message.pending ? { role: 'assistant', kind: 'error', text: 'تم إيقاف السؤال قبل اكتمال الإجابة.' } : message) } : chat);
-  try { localStorage.setItem(storeKey, JSON.stringify(stored)); historySaved = true; }
-  catch { historySaved = false; }
+// Saves one chat on the server shortly after it changes. Saves of one chat run one after another, so an
+// older copy never lands after a newer one. A question still waiting is stored as stopped (the server does it).
+function saveChat(chat, delay = 400) {
+  if (!historyEnabled || !chat?.messages?.length) return;
+  const epoch = sessionEpoch;
+  clearTimeout(saveTimers.get(chat.id));
+  saveTimers.set(chat.id, setTimeout(() => { if (epoch === sessionEpoch) putChat(chat); }, delay));
+}
+function putChat(chat, keepalive = false) {
+  saveTimers.delete(chat.id);
+  const epoch = sessionEpoch;
+  const body = JSON.stringify({ title: chat.title, messages: chat.messages });
+  chat.saving = (chat.saving || Promise.resolve()).then(async () => {
+    if (epoch !== sessionEpoch) return;
+    try {
+      await api(`/api/chats/${encodeURIComponent(chat.id)}`, { method: 'POST', keepalive: keepalive && body.length < 60000,
+        headers: { 'Content-Type': 'application/json' }, body });
+      if (epoch === sessionEpoch && !historySaved) { historySaved = true; historyProblem = ''; if (chat.id === active) renderMessages(); }
+    } catch (error) {
+      if (epoch !== sessionEpoch) return;
+      historySaved = false;
+      historyProblem = error.message;
+      if (chat.id === active) renderMessages();
+    }
+  });
+  return chat.saving;
+}
+// Sends every chat still waiting to be saved now (before signing out or signing in again).
+function flushChats(keepalive = false) {
+  const waiting = chats.filter(chat => saveTimers.has(chat.id));
+  waiting.forEach(chat => clearTimeout(saveTimers.get(chat.id)));
+  return Promise.all(waiting.map(chat => putChat(chat, keepalive)));
+}
+function save() { flushChats(true); }
+function chatQuestions(chat) {
+  return chat.messages ? chat.messages.filter(message => message.role === 'user' && message.text).map(message => message.text) : chat.questions || [];
+}
+async function loadChats() {
+  const epoch = sessionEpoch;
+  try {
+    const result = await api('/api/chats');
+    if (epoch !== sessionEpoch) return;
+    historyEnabled = result.enabled !== false;
+    historyProblem = historyEnabled ? '' : 'حفظ المحادثات غير مفعّل في هذا الخادم؛ تبقى المحادثة حتى إغلاق الصفحة.';
+    const loaded = (result.chats || []).map(chat => ({ id: chat.id, title: chat.title, at: Date.parse(chat.updatedAt) || 0,
+      questions: chat.questions || [], messages: null }));
+    // A chat begun on this page before the list arrived stays first.
+    chats = [...chats.filter(chat => chat.messages && !loaded.some(item => item.id === chat.id)), ...loaded];
+  } catch (error) {
+    if (epoch !== sessionEpoch) return;
+    historyProblem = `تعذر تحميل المحادثات المحفوظة: ${error.message}`;
+  }
+  renderHistory();
+  renderMessages();
+}
+// Reads a chat's messages the first time it is opened.
+function loadChat(chat) {
+  if (chat.messages || chat.loading) return chat.loading;
+  const epoch = sessionEpoch;
+  chat.loading = api(`/api/chats/${encodeURIComponent(chat.id)}`).then(result => {
+    if (epoch !== sessionEpoch) return;
+    chat.messages = Array.isArray(result.messages) ? result.messages : [];
+    chat.messages.forEach(message => { if (message.role === 'assistant') savedMessages.add(message); });
+    chat.loadError = '';
+  }).catch(error => {
+    if (epoch !== sessionEpoch) return;
+    chat.loadError = error.status === 404 ? 'هذه المحادثة لم تعد موجودة.' : `تعذر فتح المحادثة: ${error.message}`;
+  }).finally(() => {
+    chat.loading = null;
+    if (epoch === sessionEpoch && chat.id === active) { renderHistory(); renderMessages(); }
+  });
+  return chat.loading;
+}
+function forgetLocalHistory() {
+  // Chats used to be kept in this browser; they are on the server now. Remove the old copies.
+  try {
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith('laserfiche-reports-chat-v')) localStorage.removeItem(key);
+  } catch {}
 }
 function el(tag, className, value) {
   const node = document.createElement(tag);
@@ -55,6 +135,8 @@ async function api(url, options) {
   // A question signs in again itself and is resent; any other request signs in again silently when it can.
   if ((response.status === 401 || response.status === 409 && body.error === 'session_scope_changed') && url !== '/api/session/login' &&
     !(response.status === 401 && url !== '/api/reports/chat' && signInAgainSilently())) showLogin();
+  // Reports was taken away in the Admin Portal while the page was open.
+  if (response.status === 403 && body.error === 'portal_access_denied') showNoAccess(body.message);
   if (!response.ok) {
     const error = new Error(body.detail || body.message || body.error ||
       `HTTP ${response.status} — راجع سجل التطبيق لمعرفة السبب`);
@@ -79,19 +161,19 @@ function openSession(username, repository, server, generation) {
   $('statuses').replaceChildren();
   $('ingest-result').textContent = '';
   const identity = [sessionServer, sessionRepository, username].map(value => encodeURIComponent(value.toLowerCase())).join(':');
-  // Saved answers and scan inventories contain document names. Never restore
-  // results from a previous login after the account's rights may have changed.
-  // Keep conversation history across refreshes in the SAME server session only.
+  // Scan inventories contain document names and stay in the browser for the SAME server session only.
+  // Chats are on the server, per account, and come back after every sign-in (loadChats).
   const sessionIdentity = encodeURIComponent(sessionGeneration);
-  try {
-    localStorage.removeItem(`laserfiche-reports-chat-v2:${identity}`);
-    localStorage.removeItem(`laserfiche-reports-scan-v2:${identity}`);
-  } catch {}
+  try { localStorage.removeItem(`laserfiche-reports-scan-v2:${identity}`); } catch {}
+  forgetLocalHistory();
   historySaved = true;
-  storeKey = `laserfiche-reports-chat-v3:${identity}:${sessionIdentity}`;
+  historyEnabled = true;
+  historyProblem = '';
+  saveTimers.forEach(timer => clearTimeout(timer));
+  saveTimers.clear();
+  savedMessages = new WeakSet();
   scanKey = `laserfiche-reports-scan-v3:${identity}:${sessionIdentity}`;
-  try { chats = JSON.parse(localStorage.getItem(storeKey) || '[]'); }
-  catch { chats = []; }
+  chats = [];
   try { scan = JSON.parse(localStorage.getItem(scanKey) || 'null'); }
   catch { scan = null; }
   active = null;
@@ -100,6 +182,7 @@ function openSession(username, repository, server, generation) {
   renderHistory();
   renderMessages();
   renderScan();
+  return loadChats();
 }
 // LFDS single sign-on: the server redirects through the Repository API and back.
 let ssoEnabled = false;
@@ -142,6 +225,15 @@ function showLogin(switching = false) {
   $('login-hint').textContent = switching ? `المستودع الحالي: ${sessionRepository}. اختر مستودعًا آخر، أو ارجع بدون تغيير.`
     : 'استخدم حساب Laserfiche للوصول إلى الوثائق المسموح لك بها.';
 }
+// Reports is given per repository in the Admin Portal. Without it the card stays up with the reason:
+// try again once it is given, or sign in with another account.
+function showNoAccess(message, title = 'لا توجد صلاحية') {
+  showLogin();
+  $('login-title').textContent = title;
+  $('login-hint').textContent = message || 'لا تملك صلاحية التقارير في هذا المستودع. اطلبها من مسؤول بوابة الإدارة.';
+  $('sso-login').textContent = 'إعادة المحاولة';
+  $('login-error').textContent = '';
+}
 function applyLoginMode() {
   $('sso-panel').classList.toggle('hidden', !ssoEnabled);
   $('password-panel').classList.toggle('hidden', ssoEnabled);
@@ -168,15 +260,19 @@ $('logout').onclick = async () => {
   signingOut = true;
   $('logout').disabled = true;
   pauseScan = true;
+  // Chats are kept on the server for the next sign-in; send what is still waiting first.
+  await Promise.race([flushChats(), new Promise(resolve => setTimeout(resolve, 3000))]);
   for (const controller of activeRequests) controller.abort();
   try {
     await api('/api/session/logout', { method: 'POST' });
     sessionEpoch++;
     document.dispatchEvent(new CustomEvent('reports-session-cleared'));
-    // Remove results and scan state acquired during the signed-out session.
-    // A later login must retrieve live rights instead of reusing cached answers.
-    try { localStorage.removeItem(storeKey); localStorage.removeItem(scanKey); } catch {}
-    storeKey = ''; scanKey = '';
+    // Remove the scan state acquired during the signed-out session. Saved chats stay on the server and
+    // show again, dated, after this account signs in again.
+    try { localStorage.removeItem(scanKey); } catch {}
+    saveTimers.forEach(timer => clearTimeout(timer));
+    saveTimers.clear();
+    scanKey = '';
     sessionRepository = ''; sessionGeneration = ''; sessionServer = '';
     chats = []; active = null; scan = null;
     $('password').value = '';
@@ -233,7 +329,8 @@ function runReadyReport(question) {
 function renderHistory() {
   const search = arabicKey($('side-search').value);
   const matches = text => !search || arabicKey(text).includes(search);
-  const opened = chats.find(chat => chat.id === active)?.messages.find(message => message.role === 'user')?.text;
+  const openChat = chats.find(chat => chat.id === active);
+  const opened = openChat && chatQuestions(openChat)[0];
   $('ready-reports').replaceChildren();
   for (const [group, reports] of readyReports) {
     const shown = reports.filter(([, label, question]) => matches(label) || matches(question));
@@ -248,7 +345,8 @@ function renderHistory() {
     }
   }
   $('history').replaceChildren();
-  const found = chats.filter(chat => matches(chat.title));
+  // Search covers every saved chat: its title and every question asked in it.
+  const found = chats.filter(chat => matches(chat.title) || (search && chatQuestions(chat).some(matches)));
   const listed = search || showAllChats ? found : found.slice(0, RECENT_LIMIT);
   $('history-heading').textContent = showAllChats && !search ? 'كل المحادثات' : 'أسئلتك الأخيرة';
   $('history-heading').classList.toggle('hidden', !listed.length);
@@ -266,11 +364,7 @@ function renderHistory() {
     const remove = el('button', 'history-delete', '×');
     remove.type = 'button'; remove.title = 'حذف المحادثة';
     remove.setAttribute('aria-label', `حذف المحادثة: ${chat.title}`);
-    remove.onclick = () => {
-      chats = chats.filter(item => item.id !== chat.id);
-      if (active === chat.id) active = null;
-      save(); renderHistory(); renderMessages();
-    };
+    remove.onclick = () => deleteChat(chat);
     row.append(button, remove); $('history').append(row);
   });
   const clear = $('clear-history');
@@ -290,10 +384,47 @@ $('clear-history').onclick = () => {
     clearConfirmTimer = setTimeout(renderHistory, 4000);
     return;
   }
-  chats = chats.filter(chat => chat.id === active);
   showAllChats = false;
-  save(); renderHistory();
+  deleteOtherChats();
 };
+// Deleting removes the chat on the server too. If that fails the chat comes back with the reason.
+async function deleteChat(chat) {
+  if (runningQuestions.has(chat.id)) return;
+  const epoch = sessionEpoch;
+  clearTimeout(saveTimers.get(chat.id)); saveTimers.delete(chat.id);
+  const position = chats.indexOf(chat);
+  chats = chats.filter(item => item !== chat);
+  if (active === chat.id) active = null;
+  renderHistory(); renderMessages();
+  try { await chat.saving; await api(`/api/chats/${encodeURIComponent(chat.id)}/delete`, { method: 'POST' }); }
+  catch (error) {
+    if (epoch !== sessionEpoch || error.status === 404) return;
+    chats.splice(Math.max(position, 0), 0, chat);
+    historyProblem = `تعذر حذف المحادثة: ${error.message}`;
+    renderHistory(); renderMessages();
+  }
+}
+// «حذف الباقي»: every chat except the open one (and any still answering) is deleted on the server.
+async function deleteOtherChats() {
+  const epoch = sessionEpoch;
+  const keep = chats.filter(chat => chat.id === active || runningQuestions.has(chat.id));
+  const removed = chats.filter(chat => !keep.includes(chat));
+  removed.forEach(chat => { clearTimeout(saveTimers.get(chat.id)); saveTimers.delete(chat.id); });
+  chats = keep;
+  renderHistory();
+  try {
+    await Promise.all(keep.map(chat => loadChat(chat)));
+    await Promise.all(removed.map(chat => chat.saving));
+    await api('/api/chats/delete-all', { method: 'POST' });
+    if (epoch !== sessionEpoch) return;
+    await Promise.all(keep.filter(chat => chat.messages?.length).map(chat => putChat(chat)));
+  } catch (error) {
+    if (epoch !== sessionEpoch) return;
+    historyProblem = `تعذر حذف المحادثات: ${error.message}`;
+    renderMessages();
+    loadChats();
+  }
+}
 $('all-chats').onclick = () => { showAllChats = !showAllChats; renderHistory(); };
 $('side-search').addEventListener('input', () => renderHistory());
 const TABLE_PAGE_SIZE = 50;
@@ -396,6 +527,18 @@ function renderMessages() {
   answers.clear();
   setAnswering();
   const chat = chats.find(c => c.id === active);
+  if (chat && !chat.messages) {
+    // A saved chat opened for the first time: its messages come from the server.
+    const note = el('div', 'welcome');
+    note.append(el('p', '', chat.loadError || 'جاري تحميل المحادثة...'));
+    if (chat.loadError) {
+      const retry = button('answer-action', 'إعادة المحاولة', 'refresh');
+      retry.onclick = () => { chat.loadError = ''; loadChat(chat); renderMessages(); };
+      note.append(retry);
+    } else loadChat(chat);
+    container.append(note);
+    return;
+  }
   if (!chat || !chat.messages.length) {
     const welcome = el('div', 'welcome');
     welcome.innerHTML = '<div class="welcome-icon">✦</div><h2>ما التقرير الذي تريد إعداده؟</h2><p>اسأل عن المستودع أو حدد رقم وثيقة. تظهر النتائج كتقرير وجداول مع مصادرها.</p>';
@@ -419,6 +562,13 @@ function renderMessages() {
         return;
       }
       if (message.pending && runningQuestions.has(chat.id)) { container.append(pendingCard(message)); return; }
+      // The server keeps only the question when ChatHistory:StoreResults is false.
+      if (message.kind === 'withheld') {
+        const item = el('div', 'message assistant'), bubble = el('div', 'bubble');
+        bubble.append(el('p', '', 'لا تُحفظ نتائج الأسئلة في هذا الخادم، وتُحفظ الأسئلة فقط.'), savedNote(chat, messageIndex, message));
+        item.append(bubble); container.append(item);
+        return;
+      }
       const sourcePrefix = `source-${chat.id}-${messageIndex}-${partIndex}`;
       const bubble = el('div', 'bubble');
       const article = ReportsMarkdown.render(message.text || '', message.sources?.length || 0, sourcePrefix);
@@ -506,7 +656,9 @@ function renderMessages() {
         actions.append(open);
         head.append(badge, heading, actions);
       }
-      card.append(head, bubble);
+      card.append(head);
+      if (partIndex === 0 && savedMessages.has(original)) card.append(savedNote(chat, messageIndex, original));
+      card.append(bubble);
       // With the drawer open, clicking another answer shows that answer's details.
       card.addEventListener('click', event => {
         if (!details || details.key === key || event.target.closest('button, a, summary, select, .report-table-wrap')) return;
@@ -517,8 +669,10 @@ function renderMessages() {
       });
     });
   }
-  if (!historySaved) {
-    const warning = el('p', 'report-scope', 'تعذر حفظ المحادثة في المتصفح. التقرير متاح الآن؛ حمّله قبل إغلاق الصفحة.');
+  if (!historySaved || historyProblem) {
+    const warning = el('p', 'report-scope', !historySaved
+      ? `تعذر حفظ المحادثة على الخادم${historyProblem ? ` (${historyProblem})` : ''}. التقرير متاح الآن؛ حمّله قبل إغلاق الصفحة.`
+      : historyProblem);
     warning.setAttribute('role', 'status'); container.append(warning);
   }
   if (details && details.chat === active && answers.has(details.key)) showDetails(details.key);
@@ -842,51 +996,98 @@ $('ask-form').onsubmit = async event => {
   if (!question) return;
   if (!active) {
     active = crypto.randomUUID();
-    chats.unshift({ id: active, title: question.slice(0, 45), messages: [] });
+    chats.unshift({ id: active, title: question.slice(0, 45), messages: [], questions: [] });
   }
-  const epoch = sessionEpoch;
   const chat = chats.find(c => c.id === active);
-  pendingOperations++;
+  // A saved chat that was never opened on this page loads first, so the question joins its conversation.
+  if (!chat.messages) { await loadChat(chat); if (!chat.messages || runningQuestions.has(chat.id)) return; }
   chat.at = Date.now();
+  chats = [chat, ...chats.filter(item => item !== chat)];
   chat.messages.push({ role: 'user', text: question });
   $('question').value = '';
+  await answerQuestion(chat, chat.messages.length, question);
+};
+// «تحديث النتيجة» on a saved answer asks its question again with today's data and rights, in its place.
+// If that fails the saved answer stays, with the reason under it.
+const refreshErrors = new WeakMap();
+function refreshAnswer(chat, index) {
+  const previous = chat.messages[index], question = chat.messages[index - 1];
+  if (runningQuestions.has(chat.id) || question?.role !== 'user' || !question.text) return;
+  refreshErrors.delete(previous);
+  answerQuestion(chat, index, question.text, previous);
+}
+function savedNote(chat, index, message) {
+  const note = el('div', 'saved-note');
+  note.setAttribute('role', 'note');
+  const text = el('span', 'saved-note-text');
+  if (message.generatedAt) {
+    const time = el('bdi', '', ReportsDownload.timestamp(message).slice(0, 16)); time.dir = 'ltr';
+    text.append('نتيجة محفوظة بتاريخ ', time, '، وقد لا تعكس الوضع الحالي.');
+  } else text.append('نتيجة محفوظة، وقد لا تعكس الوضع الحالي.');
+  const refresh = button('answer-action saved-refresh', 'تحديث النتيجة', 'refresh');
+  refresh.title = 'إعادة تنفيذ السؤال بالبيانات والصلاحيات الحالية';
+  refresh.disabled = runningQuestions.has(chat.id);
+  refresh.onclick = event => { event.stopPropagation(); refreshAnswer(chat, index); };
+  note.append(text, refresh);
+  const failed = refreshErrors.get(message);
+  if (failed) note.append(el('span', 'saved-note-error', failed));
+  return note;
+}
+// Asks one question and puts its answer at chat.messages[index], a waiting card until then. The question is
+// chat.messages[index - 1]; everything before it is the conversation so far. previous: the saved answer a
+// refresh replaces (kept if the refresh is stopped or fails).
+async function answerQuestion(chat, index, question, previous = null) {
+  const epoch = sessionEpoch;
   const stop = new AbortController();
+  pendingOperations++;
   runningQuestions.set(chat.id, stop);
-  chat.messages.push({ role: 'assistant', pending: true, text: 'جاري البحث في الوثائق وتحضير الإجابة...' });
+  chat.messages[index] = { role: 'assistant', pending: true, text: 'جاري البحث في الوثائق وتحضير الإجابة...' };
   renderHistory(); renderMessages();
+  // Saved now as well, so a closed page keeps the question (stored as stopped).
+  if (!previous) saveChat(chat);
+  const place = message => { if (epoch === sessionEpoch && chats.includes(chat)) chat.messages[index] = message; };
   try {
     if (isDeletedQuestion(question)) {
       const stopped = new Promise((_, reject) => stop.signal.addEventListener('abort', () => reject(stop.signal.reason), { once: true }));
-      const report = await Promise.race([deletedDocumentsReport(question), stopped]);
-      if (epoch === sessionEpoch && chats.includes(chat)) chat.messages[chat.messages.length - 1] = report;
+      place(await Promise.race([deletedDocumentsReport(question), stopped]));
       return;
     }
-    const result = await api('/api/reports/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: stop.signal, body: JSON.stringify({ question, history: conversationHistory(chat.messages.slice(0, -2)) }) });
+    const result = await api('/api/reports/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: stop.signal, body: JSON.stringify({ question, history: conversationHistory(chat.messages.slice(0, index - 1)) }) });
     if (epoch !== sessionEpoch || !chats.includes(chat)) return;
-    chat.messages[chat.messages.length - 1] = { role: 'assistant', kind: result.isClarification ? 'clarification' : 'answer', clarificationQuestion: result.clarificationQuestion, repositoryId: sessionRepository, relatedEntryIds: result.relatedEntryIds, reports: result.reports, text: result.answer, sources: result.sources, scope: result.scope, generatedAt: result.generatedAt, quality: result.quality };
+    place({ role: 'assistant', kind: result.isClarification ? 'clarification' : 'answer', clarificationQuestion: result.clarificationQuestion, repositoryId: sessionRepository, relatedEntryIds: result.relatedEntryIds, reports: result.reports, text: result.answer, sources: result.sources, scope: result.scope, generatedAt: result.generatedAt, quality: result.quality });
   } catch (error) {
     // A stopped question is an error turn, so the next question does not take it as context.
     if (stop.signal.aborted) {
-      chat.messages[chat.messages.length - 1] = { role: 'assistant', kind: 'error', text: 'تم إيقاف السؤال قبل اكتمال الإجابة.' };
+      place(previous || { role: 'assistant', kind: 'error', text: 'تم إيقاف السؤال قبل اكتمال الإجابة.' });
       return;
     }
     // An expired LFDS session signs in again silently, then this question is sent again.
     if (error.status === 401 && ssoEnabled && epoch === sessionEpoch && allowAutoSso()) {
-      chat.messages.splice(-2, 2);
-      try { sessionStorage.setItem('reports-pending-question', JSON.stringify({ chat: chat.id, question })); } catch {}
-      save();
+      clearTimeout(saveTimers.get(chat.id)); saveTimers.delete(chat.id);
+      if (previous) chat.messages[index] = previous;
+      else {
+        chat.messages.splice(index - 1, 2);
+        try { sessionStorage.setItem('reports-pending-question', JSON.stringify({ chat: chat.id, question })); } catch {}
+      }
+      // The saved copy must not keep the question as stopped, or it would show twice after the resend.
+      if (chat.messages.length) putChat(chat, true);
+      else api(`/api/chats/${encodeURIComponent(chat.id)}/delete`, { method: 'POST', keepalive: true }).catch(() => {});
       startSso(false);
       return;
     }
-    chat.messages[chat.messages.length - 1] = { role: 'assistant', kind: 'error', errorCode: error.code, text: `تعذر إكمال السؤال: ${error.message}` };
+    if (previous) { place(previous); refreshErrors.set(previous, `تعذر تحديث النتيجة: ${error.message}`); return; }
+    place({ role: 'assistant', kind: 'error', errorCode: error.code, text: `تعذر إكمال السؤال: ${error.message}` });
   } finally {
     pendingOperations--;
     if (runningQuestions.get(chat.id) === stop) runningQuestions.delete(chat.id);
     // Only the open chat is redrawn: a question finishing in another chat leaves the reader where they are.
-    if (epoch === sessionEpoch) { save(); if (chat.id === active) renderMessages(); }
+    if (epoch === sessionEpoch) {
+      if (chat.messages.length) saveChat(chat, 0);
+      if (chat.id === active) renderMessages();
+    }
     setAnswering();
   }
-};
+}
 function resendPendingQuestion() {
   let pending = null, resume = null;
   try { pending = JSON.parse(sessionStorage.getItem('reports-pending-question') || 'null'); sessionStorage.removeItem('reports-pending-question'); } catch {}
@@ -1109,8 +1310,13 @@ api('/api/session/status').then(session => {
   applyLoginMode();
   $('repository-id').value = launch.get('repository') || session.repository || '';
   if (session.authenticated && session.username) {
-    openSession(session.username, session.repository, session.server, session.generation);
-    resendPendingQuestion();
+    if (session.access === 'denied') { showNoAccess(); return; }
+    if (session.access === 'unavailable') {
+      showNoAccess('تعذر التحقق من صلاحيتك من بوابة الإدارة. أعد المحاولة بعد قليل.', 'تعذر التحقق من الصلاحية');
+      return;
+    }
+    // The saved chats arrive first, so a question resent after a silent sign-in returns to its chat.
+    openSession(session.username, session.repository, session.server, session.generation).then(resendPendingQuestion);
     return;
   }
   showLogin();
