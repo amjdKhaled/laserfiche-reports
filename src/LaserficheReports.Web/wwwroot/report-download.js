@@ -70,6 +70,11 @@
   }
   function download(message, question, format) {
     if (!['html', 'md', 'docx', 'xlsx', 'pdf'].includes(format)) throw new Error('صيغة التقرير غير مدعومة');
+    // Every format is written from these copies, so no download carries « » (2026-12-06).
+    const clean = root.ReportsMarkdown.clean;
+    question = question && clean(question);
+    message = { ...message, title: message.title && clean(message.title), text: clean(message.text || ''),
+      scope: message.scope && { ...message.scope, detail: message.scope.detail && clean(message.scope.detail) } };
     // PDF prints from a hidden frame on this page. A print window opened from Reports shared its thread, so
     // Reports froze until that window's print dialog was closed (2026-10-28).
     if (format === 'pdf') {

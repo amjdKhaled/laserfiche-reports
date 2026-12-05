@@ -59,8 +59,14 @@
     }
     return output.join('\n');
   }
+  // Customers never see « » (2026-12-06). Server, model and saved chat text keep them (clarification replies are
+  // matched against the saved text); the page and every download drop them. «مجلد «الوارد» فيه» reads «مجلد الوارد فيه»,
+  // and a closing mark against the next word leaves a space («X»و → «X و»).
+  function clean(text) {
+    return String(text ?? '').replace(/«[ \t]*/g, '').replace(/[ \t]*»(?=[\p{L}\p{N}])/gu, ' ').replace(/[ \t]*»/g, '');
+  }
   function render(text, sourceCount = 0, sourcePrefix = 'report-source') {
-    text = withoutPaths(text);
+    text = withoutPaths(clean(text));
     const article = document.createElement('article'); article.className = 'report-body';
     article.dir = /[\u0600-\u06ff]/.test(text) ? 'rtl' : 'ltr';
     const lines = String(text).replace(/\r\n?/g, '\n').split('\n');
@@ -120,5 +126,5 @@
     }
     return article;
   }
-  root.ReportsMarkdown = { render, cells, withoutPaths };
+  root.ReportsMarkdown = { render, cells, withoutPaths, clean };
 })(window);

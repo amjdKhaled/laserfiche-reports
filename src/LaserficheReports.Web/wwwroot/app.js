@@ -111,9 +111,40 @@ function forgetLocalHistory() {
 function el(tag, className, value) {
   const node = document.createElement(tag);
   if (className) node.className = className;
-  if (value) node.textContent = value;
+  if (value) node.textContent = ReportsMarkdown.clean(value);
   return node;
 }
+// Customers never see « » (2026-12-06): every text and tooltip that reaches the page loses them here, whether it came
+// from the server, the model, a saved chat or an error message. Saved chats keep them, so a reply to a clarification
+// is still matched against the saved text. Only the question box keeps what the user is typing.
+(function withoutGuillemets() {
+  const marked = /[«»]/, attributes = ['title', 'aria-label', 'placeholder', 'alt'];
+  const fixText = node => {
+    if (marked.test(node.data) && node.parentNode?.nodeName !== 'TEXTAREA') node.data = ReportsMarkdown.clean(node.data);
+  };
+  const fixAttributes = element => {
+    for (const name of attributes) {
+      const value = element.getAttribute(name);
+      if (value && marked.test(value)) element.setAttribute(name, ReportsMarkdown.clean(value));
+    }
+  };
+  const sweep = node => {
+    if (node.nodeType === Node.TEXT_NODE) { fixText(node); return; }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    fixAttributes(node);
+    node.querySelectorAll('[title],[aria-label],[placeholder],[alt]').forEach(fixAttributes);
+    const texts = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) fixText(texts.currentNode);
+  };
+  new MutationObserver(records => {
+    for (const record of records) {
+      if (record.type === 'characterData') fixText(record.target);
+      else if (record.type === 'attributes') fixAttributes(record.target);
+      else record.addedNodes.forEach(sweep);
+    }
+  }).observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: attributes });
+  sweep(document.documentElement);
+})();
 async function api(url, options) {
   const epoch = sessionEpoch;
   const headers = new Headers(options?.headers || {});
@@ -492,7 +523,8 @@ function rowsNoun(mode) {
 function answerTitle(message, article) {
   const first = article.firstElementChild;
   const heading = first?.tagName === 'H2' ? first.textContent.trim() : '';
-  if (heading && (!message.title || heading === message.title)) first.remove();
+  // The rendered heading has lost its « », so it is compared with the title without them.
+  if (heading && (!message.title || heading === ReportsMarkdown.clean(message.title).trim())) first.remove();
   return message.title || heading || 'تقرير';
 }
 function answerMeta(message) {
@@ -593,7 +625,7 @@ function renderMessages() {
       article.querySelectorAll('.report-reference').forEach(reference => {
         const source = message.sources?.[Number(reference.dataset.reference) - 1];
         if (!source) return;
-        reference.title = `فتح «${source.documentName || 'الوثيقة'}» في Laserfiche${source.pageNumber ? ` · الصفحة ${source.pageNumber}` : ''}`;
+        reference.title = `فتح ${source.documentName || 'الوثيقة'} في Laserfiche${source.pageNumber ? ` · الصفحة ${source.pageNumber}` : ''}`;
         reference.setAttribute('aria-label', `فتح المرجع ${reference.dataset.reference} في Laserfiche`);
         reference.onclick = async () => {
           const epoch = sessionEpoch;
@@ -808,7 +840,7 @@ function fillDetails(view) {
       formats.append(item);
     }
     const links = el('div', 'details-links');
-    const copyReport = button('', 'نسخ التقرير'); copyReport.onclick = async () => { try { await revalidateReport(message, view.reportQuestion); await copy(message.text, 'تم نسخ التقرير')(); } catch (error) { say(error.message); } };
+    const copyReport = button('', 'نسخ التقرير'); copyReport.onclick = async () => { try { await revalidateReport(message, view.reportQuestion); await copy(ReportsMarkdown.clean(message.text), 'تم نسخ التقرير')(); } catch (error) { say(error.message); } };
     // Printing uses the same designed document as PDF, with every table row (2026-10-28).
     const print = button('', 'طباعة'); print.onclick = () => download('pdf');
     const markdown = button('', 'Markdown'); markdown.onclick = () => download('md');
@@ -949,7 +981,7 @@ function requestRecycleBin() {
       if (event.data.ok) { resolve(event.data); return; }
       const errors = {
         unauthorized: 'انتهت جلسة Laserfiche Web Client. سجّل الدخول فيها ثم أعد السؤال.',
-        repository_mismatch: `نافذة Web Client مفتوحة على المستودع «${event.data.repository}». افتح المستودع نفسه ثم أعد السؤال.`,
+        repository_mismatch: `نافذة Web Client مفتوحة على المستودع ${event.data.repository}. افتح المستودع نفسه ثم أعد السؤال.`,
         no_repository: 'افتح المستودع في Laserfiche Web Client ثم أعد السؤال.',
         too_many: 'سلة المحذوفات تحتوي أكثر من 10000 عنصر؛ حدد فترة أو اسم من حذفها.'
       };
