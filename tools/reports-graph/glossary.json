@@ -1,10 +1,12 @@
 {
-  "description": "Business words of the repository owner that are no field value. Each term adds its condition when the question uses one of its words (Arabic spelling is normalized; a negated word is left to the planner). A term whose field the repository lacks is ignored.",
+  "description": "Business words of the repository owner that are no field value. Each term adds its condition when the question uses one of its words (Arabic spelling is normalized; a negated word is left to the planner). A term whose field the repository lacks is ignored. Optional periodField: the date field a period in the question («الأسبوع الماضي») applies to when the question names neither creation nor modification; periodTitle is then added to the report title.",
   "terms": [
     {
-      "words": ["مؤرشفة", "مؤرشف", "مؤرشفين", "مؤرشفات", "اتأرشفت", "اتأرشف", "تمت أرشفتها", "تم أرشفتها", "archived"],
+      "words": ["مؤرشفة", "مؤرشف", "مؤرشفين", "مؤرشفات", "اتأرشفت", "اتأرشف", "اتأرشفوا", "تمت أرشفتها", "تم أرشفتها", "أُرشفت", "archived"],
       "condition": {"field": "هل تريد ارشفة الوثيقة؟", "operator": "equals", "value": "نعم"},
-      "note": "قرار صاحب المستودع 2026-10-29: الوثيقة مؤرشفة عندما يكون «هل تريد ارشفة الوثيقة؟» = «نعم» (كلها في \\المركز الوطني للوثائق و المحفوظات\\مركز الوثائق والمحفوظات)."
+      "periodField": "modified",
+      "periodTitle": "(حسب تاريخ آخر تعديل)",
+      "note": "قرار صاحب المستودع 2026-10-29: الوثيقة مؤرشفة عندما يكون «هل تريد ارشفة الوثيقة؟» = «نعم» (كلها في \\المركز الوطني للوثائق و المحفوظات\\مركز الوثائق والمحفوظات). 2026-12-05: لا يوجد حقل «تاريخ الأرشفة»، فـ«اتأرشفت الأسبوع الماضي» تُحسب بتاريخ آخر تعديل، إلا لو السؤال ذكر الإنشاء أو التعديل."
     },
     {
       "words": ["القرارات", "قرارات", "decisions"],

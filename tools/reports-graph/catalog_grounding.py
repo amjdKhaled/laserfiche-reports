@@ -19,7 +19,9 @@ _TEMPLATE_CUE = (_LEAD + r"(?:ال)?(?:قالب(?:\s+(?:ال)?فهرسه)?|قو�
 _TAG_CUE = _LEAD + r"(?:ال)?(?:وسم|وسوم|اوسمه|تاج|تاغ|tag|tags|tagged|labeled|labelled)(?:ها|ه|هم)?(?!\w)"
 # Negation words, Egyptian and English: «مالهاش قالب»، «لا تحتوي على كرت فهرسة»، «without a template».
 # «ما هي/ما هو» asks a question: «ما هي الملفات المؤرشفة» counted every document as not archived (2026-11-02).
-_NEGATORS = (r"(?:مش|مو|مب|موب|ما(?!\s+(?:هي|هو|هم|هما)(?!\w))|ليس|ليست|لا|بدون|من\s+غير|غير|بلا|مالهاش|ملهاش|مالهوش|ملهوش|مفيهاش|ماعندهاش|معندهاش|ماعليهاش|"
+# «ما الحقول والقوالب المتاحة؟» asks a question too: it was read as documents without a template (2026-12-06).
+# «ما لها/ما الها قالب» still negates.
+_NEGATORS = (r"(?:مش|مو|مب|موب|ما(?!\s+(?:(?:هي|هو|هم|هما)(?!\w)|ال(?!ها(?!\w)|هم(?!\w)|ه(?!\w))\w{2,}))|ليس|ليست|لا|بدون|من\s+غير|غير|بلا|مالهاش|ملهاش|مالهوش|ملهوش|مفيهاش|ماعندهاش|معندهاش|ماعليهاش|"
              r"معليهاش|without|no|not|do\s+not|does\s+not|don'?t|doesn'?t|isn'?t|lacking|missing)")
 # Words between the cue and the name: «قالبها القرار»، «قالب اسمه "القرار"»، «قالبها مش القرار»، «template named X».
 _LINK = (r"\s*(?:(?:(?:اسمه|اسمها|حقها|حقه|حقتها|حق|بتاعه|بتاعها|بتاعتها|بتاعته|هو|هي|يساوي|يكون|تكون|is|named|called|equals|"
@@ -125,6 +127,20 @@ def _has_tag(node, name):
     return _same(node.get("tag"), name) or any(_has_tag(child, name) for child in node.get("conditions") or [])
 
 
+def _without_other_tags(node, tags, question):
+    """Drop tag conditions on a tag the question never writes once it names its tags: «وسم متأخرة» came back as
+    «متأخرة» AND «متأخرة (2)», and «التاج بتاعها تم الاعتماد» with «تم القبول» added (2026-12-05)."""
+    if not isinstance(node, dict):
+        return node
+    if node.get("conditions") is not None:
+        kept = [child for child in (_without_other_tags(c, tags, question) for c in node["conditions"]) if child is not None]
+        return None if not kept else kept[0] if len(kept) == 1 else {**node, "conditions": kept}
+    tag = node.get("tag")
+    if tag is None or any(_same(tag, name) for name in tags):
+        return node
+    return node if normalize_arabic(tag).replace(" ", "") in normalize_arabic(question).replace(" ", "") else None
+
+
 def _and(filters, leaf):
     if filters is None:
         return leaf
@@ -150,7 +166,11 @@ def ground_catalog_scope(plan, question, catalog):
         return plan
     grounded = dict(plan)
     names = templates + either + excluded + [name for name, _ in tags]
-    filters = _without(plan.get("filters"), names, templates_too=bool(either or excluded or untemplated))
+    # A document has one template: with «قالب وثيقة شراء» named, a planned «template = PO_System_Templete» can only
+    # contradict it (2026-12-05), so every planned template condition goes and the named ones are applied below.
+    filters = _without(plan.get("filters"), names, templates_too=bool(templates or either or excluded or untemplated))
+    if tags:
+        filters = _without_other_tags(filters, [name for name, _ in tags], question)
     if grounded.get("name") is not None and any(_same(grounded["name"], name) for name in names):
         grounded["name"] = None
     if templates:

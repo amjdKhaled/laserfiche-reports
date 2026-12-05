@@ -75,17 +75,61 @@ def _mentioned(value, question):
     return isinstance(value, str) and normalize_arabic(value).replace(" ", "") in normalize_arabic(question).replace(" ", "")
 
 
-def _without_invented_scope(node, folder, question):
+def _not_a_template(value, templates):
+    """A template value no live template has: «الوثائق في مجلد الوارد» came back with template = «مجلد الوارد»
+    (2026-12-05). Without a catalog nothing is known, so nothing is dropped."""
+    names = {normalize_arabic(name).replace(" ", "") for name in templates}
+    return bool(names) and normalize_arabic(str(value or "")).replace(" ", "") not in names
+
+
+def _is_folder(value, folder):
+    """The folder written as a name: «الوارد», «مجلد الوارد» or «Inbox folder»; qwen3:8b planned «اعطيني تقرير عن جميع
+    الوثائق الموجودة في مجلد الوارد» as folder «الوارد» AND name = «مجلد الوارد», which matches no document (2026-12-06)."""
+    value = normalize_arabic(str(value or "")).strip().lower()
+    value = re.sub(r"^[وفبل]{0,2}(?:ال)?" + _FOLDER_WORD + r"\s+|\s+" + _FOLDER_WORD + r"$", "", value)
+    return value == normalize_arabic(folder).lower()
+
+
+def _without_invented_scope(node, folder, question, templates=()):
     """Drop template/name conditions the question does not state (the folder already scopes the report)."""
     if not isinstance(node, dict):
         return node
     if node.get("conditions") is not None:
-        kept = [child for child in (_without_invented_scope(c, folder, question) for c in node["conditions"]) if child is not None]
+        kept = [child for child in (_without_invented_scope(c, folder, question, templates) for c in node["conditions"]) if child is not None]
         return None if not kept else kept[0] if len(kept) == 1 and node.get("logic") == "and" else {**node, "conditions": kept}
     if node.get("field") in ("template", "name") and (
-            normalize_arabic(str(node.get("value") or "")) == normalize_arabic(folder) or not _mentioned(node.get("value"), question)):
+            _is_folder(node.get("value"), folder) or not _mentioned(node.get("value"), question) or
+            (node["field"] == "template" and _not_a_template(node.get("value"), templates))):
         return None
     return node
+
+
+# Words of a request that only asks to list a folder: «الوثائق في مجلد الواردة», «list the subfolders of folder X».
+_LISTING_WORDS = set("""
+وثائق وثايق وثيقه ملفات ملف مستندات مستند محتويات محتوي عناصر مجلدات فولدرات فرعيه اعرض اعرضلي هات هاتلي جيب جيبلي
+عاوز عايز اريد ابغي ابي ابغا اعطيني اعطني عطني ارسل ارسلي ممكن لو سمحت فضلك قائمه قايمه تقرير عن كل جميع في داخل بداخل
+جوا جوه اللي التي الذي الموجوده الموجود موجوده موجود الموجودين ما ماهي هي هو ايه ماذا شو وش يوجد فيه لي ليا
+list show me give get display all the documents files contents items entries in of inside within subfolders sub folders
+what are is there please which
+""".split())
+
+
+def _listing_word(word):
+    return word in _LISTING_WORDS or re.sub(r"^[وفبل]{0,2}ال(?=\w{3})", "", word) in _LISTING_WORDS or (
+        word[:1] in "وفبل" and word[1:] in _LISTING_WORDS)
+
+
+def plain_folder_listing(question, templates=()):
+    """True when the question only asks for one named folder's contents, with no other criterion.
+
+    qwen3:8b answered «الوثائق في مجلد الواردة» and «list the subfolders of folder طلبات قيد الاعتماد» with a
+    clarification (2026-12-05); such a question has one meaning."""
+    text = _without_template_names(normalize_arabic(question), templates).lower()
+    matches = list(_FOLDER.finditer(text)) or list(_FOLDER_AFTER.finditer(text))
+    if len(matches) != 1:
+        return False
+    rest = re.sub(_SUBFOLDERS, " ", text[:matches[0].start()] + " " + text[matches[0].end():])
+    return all(_listing_word(word) for word in re.findall(r"\w+", rest))
 
 
 _BUILTINS = ("created", "modified", "name", "template", "entryId", "creator", "pageCount")
@@ -137,11 +181,11 @@ def ground_folder_scope(plan, question, templates=()):
         grounded["operation"], grounded["entryType"] = "folders", "folder"
     elif _INSIDE.search(text):
         grounded["operation"], grounded["entryType"] = "search", "all"
-    if grounded.get("template") and (normalize_arabic(grounded["template"]) == normalize_arabic(folder) or
-                                     not _mentioned(grounded["template"], question)):
+    if grounded.get("template") and (_is_folder(grounded["template"], folder) or
+                                     not _mentioned(grounded["template"], question) or _not_a_template(grounded["template"], templates)):
         grounded["template"] = None
     if grounded.get("filters") is not None:
-        grounded["filters"] = without_unasked_fields(_without_invented_scope(grounded["filters"], folder, question), question, [folder])
-    if grounded.get("name") is not None and normalize_arabic(grounded["name"]) == normalize_arabic(folder):
+        grounded["filters"] = without_unasked_fields(_without_invented_scope(grounded["filters"], folder, question, templates), question, [folder])
+    if grounded.get("name") is not None and _is_folder(grounded["name"], folder):
         grounded["name"] = None
     return grounded

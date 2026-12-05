@@ -172,5 +172,35 @@ class NamedMonthTests(unittest.TestCase):
                 self.assertIs(planned, ground_named_month(planned, "الوثائق المنشأة في أكتوبر 2026"))
 
 
+class LeftoverBoundsTests(unittest.TestCase):
+    ARCHIVED = {"field": "هل تريد ارشفة الوثيقة؟", "operator": "equals", "value": "نعم"}
+    WEEK = [{"field": "created", "operator": "from_period", "period": {"year": 2026, "month": 11, "day": 22}},
+            {"field": "created", "operator": "before_period", "period": {"year": 2026, "month": 11, "day": 29}}]
+
+    def test_other_bounds_on_the_period_field_go(self):
+        # 2026-12-03: the retry kept «before 2026-11-30» beside the grounded week and the reviewer rejected it.
+        planned = {"logic": "and", "conditions": [self.ARCHIVED,
+            {"field": "created", "operator": "in_period", "period": {"year": 2026, "month": 11, "day": 23}},
+            {"field": "created", "operator": "before_period", "period": {"year": 2026, "month": 11, "day": 30}}]}
+        grounded = ground_report_filters(planned, "وثائق أُنشئت في الأسبوع الماضي وحالة الأرشفة فيها «نعم»", "2026-12-03")
+        self.assertEqual({"logic": "and", "conditions": [self.ARCHIVED, {"logic": "and", "conditions": self.WEEK}]}, grounded)
+
+    def test_named_field_replaces_the_planned_one(self):
+        planned = {"logic": "and", "conditions": [self.ARCHIVED,
+            {"field": "created", "operator": "in_period", "period": {"year": 2026, "month": 11, "day": 24}}]}
+        grounded = ground_report_filters(planned, "ماهي الوثائق اللتي تم ارشفتها في الاسبوع الماضي؟", "2026-12-03",
+                                         field="modified")
+        self.assertEqual([{**leaf, "field": "modified"} for leaf in self.WEEK], grounded["conditions"][1]["conditions"])
+
+    def test_the_glossary_field_is_added_when_no_date_was_planned(self):
+        self.assertEqual({"logic": "and", "conditions": [self.ARCHIVED, {"logic": "and", "conditions": [
+            {**leaf, "field": "modified"} for leaf in self.WEEK]}]},
+            add_missing_period(self.ARCHIVED, "ماهي الوثائق اللتي تم ارشفتها في الاسبوع الماضي؟", "2026-12-03",
+                               field="modified"))
+
+    def test_the_same_phrase_twice_is_one_period(self):
+        self.assertEqual(("week", -1), relative_period("ماهي الوثائق المؤرشفة في الاسبوع الماضي؟ وثائق أُنشئت في الأسبوع الماضي"))
+
+
 if __name__ == "__main__":
     unittest.main()

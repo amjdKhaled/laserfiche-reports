@@ -10,6 +10,7 @@ the planner or its grounding, never a reason to add a handler for that question.
 """
 import argparse
 import json
+import re
 import sys
 import time
 from datetime import date, timedelta
@@ -62,6 +63,14 @@ def leaves(node):
     return [leaf for child in node["conditions"] for leaf in leaves(child)] if "conditions" in node else [node]
 
 
+def invented_ids(plan, context):
+    """Entry or folder IDs the user never wrote. The site rejects the whole plan («خطة الذكاء الاصطناعي غير صالحة»),
+    so it fails whatever its conditions (qwen3:8b invented 10001, 10002 … on 2026-12-05)."""
+    written = {int(number) for number in re.findall(r"\d+", context)}
+    ids = [i for i in (plan.get("entryIds") or []) + ([plan["folderId"]] if plan.get("folderId") else []) if i not in written]
+    return [f"invented ids {ids}"] if ids else []
+
+
 def mismatches(plan, expect):
     problems = []
     for name, wanted in expect.items():
@@ -71,6 +80,13 @@ def mismatches(plan, expect):
             # A condition that must appear anywhere, whatever else the planner added (a template, a date).
             planned = leaves(plan.get("filters"))
             problems += [f"missing {json.dumps(leaf, ensure_ascii=False)}" for leaf in wanted if canonical_filter(leaf) not in planned]
+        elif name == "leaves":
+            # Exactly these conditions, however the planner nests them: nothing missing, nothing extra.
+            key_of = lambda leaf: json.dumps(leaf, ensure_ascii=False, sort_keys=True)
+            planned = sorted(map(key_of, leaves(plan.get("filters"))))
+            expected = sorted(key_of(canonical_filter(leaf)) for leaf in wanted)
+            if planned != expected:
+                problems.append(f"filters {json.dumps(plan.get('filters'), ensure_ascii=False)[:400]}")
         elif name == "absent_value":
             # A negated value: no condition may select it (not_equals is the planner's own reading).
             planned = [leaf for leaf in leaves(plan.get("filters"))
@@ -126,7 +142,8 @@ def main():
             response = plan_reports(model, payload, budget_seconds=args.timeout, max_tokens=1536,
                                     review_intent=True, interpret_intent=False)
             plans = response["reports"]
-            problems = [mismatches(plan, case["expect"]) for plan in plans]
+            context = case["question"] + " " + " ".join(turn.get("text", "") for turn in case.get("history", []))
+            problems = [mismatches(plan, case["expect"]) + invented_ids(plan, context) for plan in plans]
             item.update(plans=plans, clarification=response.get("clarification"),
                         passed=any(not found for found in problems), problems=min(problems, key=len) if problems else ["no plan"])
         except Exception as failure:
@@ -139,7 +156,8 @@ def main():
         print(f"{len(results)}/{len(cases)} {'PASS' if item['passed'] else 'FAIL'} {item['seconds']:>5}s "
               f"{case['id']}: {case['question']}" + ("" if item["passed"] else "\n      " + "; ".join(item["problems"])), flush=True)
     passed = sum(r["passed"] for r in results)
-    print(f"\n{passed}/{len(results)} passed")
+    seconds = sorted(r["seconds"] for r in results)
+    print(f"\n{passed}/{len(results)} passed" + (f"; median {seconds[len(seconds) // 2]}s, slowest {seconds[-1]}s" if seconds else ""))
     raise SystemExit(0 if passed == len(results) else 1)
 
 

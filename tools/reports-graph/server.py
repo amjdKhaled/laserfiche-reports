@@ -28,10 +28,12 @@ from clarification_options import (clarification as unresolved_clarification, se
 from request_body import RequestBodyError, read_request_body
 from context_windows import focused_window
 from search_reference import SEARCH_REFERENCE, SEMANTIC_FIELDS
-from calendar_grounding import add_missing_period, ground_named_month, ground_report_filters, normalize_arabic, whole_periods
-from scope_grounding import ground_folder_scope
+from calendar_grounding import (add_missing_period, ground_named_month, ground_report_filters, normalize_arabic, whole_periods,
+                                period_bounds, period_field, relative_period, retarget_date_field, without_unasked_dates)
+from scope_grounding import folder_scope, ground_folder_scope, plain_folder_listing
+from breakdown_grounding import breakdown_dimensions, count_only_question
 from catalog_grounding import ground_catalog_scope
-from value_grounding import GLOSSARY, ground_field_values
+from value_grounding import GLOSSARY, ground_field_values, glossary_conditions
 from spelling import correct_spelling
 from semantic_expansion import SEMANTIC_RULES, language_evidence, contextual_folder_question, deletion_reading, unsupported_bin_constraint
 from name_grounding import ground_entry_name
@@ -494,6 +496,7 @@ The repository is ALREADY selected externally. Omitted folder/IDs/template means
 Inclusive Gregorian year Y ends before January 1 of Y+1; a colloquial upper bound is not a minimum-count calculation. Date ends and relative period ends are exclusive next-period starts. Never substitute creation for due/expiry or silently convert calendars.
 Distinguish tags in catalog.tags from metadata fields: an assigned tag is an available stored criterion, not a reason to invent a date/status predicate. Use full catalog names/descriptions/types and partial fieldSamples to distinguish similar fields; samples cannot prove absence, totals or complete coverage. Interpret spelling errors and incomplete wording in context. Only genuine unresolved alternatives need clarification.
 Review operation=clarify as a clarification, NOT an executable query missing filters. Accept when the criterion cannot be uniquely established. Reject only when catalog/context resolves it; name the exact available field and comparison without adding unrelated criteria. A rejected plan is not a fact.
+systemVerified lists what the backend fixed deterministically: calendar periods computed from today (todayWeekday gives today's real weekday) and the repository owner's glossary definitions. They are correct by construction: never reject, question or recompute their dates, bounds, weekdays or date field, and never compute weekdays or calendar dates yourself. Review everything else.
 Approve with all checks=true and issues=[]. Otherwise give concise grounded issues. If meaning genuinely remains ambiguous, clarification is one specific Arabic question naming actual alternatives; otherwise null. Do not demand every optional key or copy invented reviewer requirements into the user's request.
 عند contextMode=clarification_reply، المطلوب هو تنفيذ السؤال الأصلي في clarificationContext.question مع اختيار المستخدم في الرد الحالي؛ لا تطلب تكرار العدد أو السنة في جواب التوضيح. عند followup استخدم الطلب السابق المشار إليه؛ عند current لا تحمل شروط سؤال سابق. اختيار تقويم أو حقل من البدائل لا يطلب استخدام جميع البدائل. شروط العدد الواحد ليست مخرجات مستقلة، وحد الخاصية لا يطلب حساب أصغر عدد. راجع كل شرط مقابل مصدره ولا تعتبر تفسير المراجع السابق حقيقة."""
 
@@ -517,22 +520,100 @@ def ground_calendar_periods(request, question, today, catalog):
     or add it to a document selection when the model dropped it («تم انشاها بتاريخ اليوم»)."""
     date_fields = {"created", "modified"} | {f["name"] for f in catalog.get("fields", [])
                                              if (f.get("fieldType") or "").lower() in ("date", "datetime")}
+    # The date field of the period: named in the question («أنشئت»، «عُدلت»), else given by a glossary term
+    # («اتأرشفت الأسبوع الماضي»: no archive date exists, the owner's term says modified).
+    named = period_field(question)
+    term = None if named else next((t for t in GLOSSARY if t.get("periodField") and
+        any(found[0] == t.get("condition") for found in glossary_conditions(question, catalog, [t]))), None)
+    field = named or (term or {}).get("periodField")
     for report in request.reports:
         planned = report.filters.model_dump(exclude_none=True) if report.filters is not None else None
-        grounded = ground_report_filters(planned, question, today, date_fields)
+        grounded = ground_report_filters(retarget_date_field(without_unasked_dates(planned, question), question, date_fields),
+                                         question, today, date_fields, field)
         grounded = ground_named_month(whole_periods(grounded, date_fields), question, date_fields)
         if report.operation in ("search", "group", "content") and report.from_ is None and report.to is None:
-            grounded = add_missing_period(grounded, question, today, date_fields)
+            grounded = add_missing_period(grounded, question, today, date_fields, field)
+        if (term is not None and relative_period(question) and grounded is not planned and term.get("periodTitle")
+                and term["periodTitle"] not in report.title):
+            report.title = (report.title + " " + term["periodTitle"])[:120]
         if grounded is not planned:
-            report.filters = RepositoryFilter.model_validate(grounded)
-            report.requiresFilter = True
+            report.filters = RepositoryFilter.model_validate(grounded) if grounded is not None else None
+            report.requiresFilter = report.requiresFilter if grounded is None else True
             print("Stage=PERIOD_GROUNDED RequestId=" + REQUEST_ID.get() + " Planned=" + json.dumps(planned, ensure_ascii=False) +
                   " Grounded=" + json.dumps(grounded, ensure_ascii=False), flush=True)
     return request
 
 
+ARABIC_WEEKDAYS = ("الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد")
+DATE_FIELD_LABELS = {"created": "تاريخ الإنشاء (created)", "modified": "تاريخ آخر تعديل (modified)"}
+
+
+def arabic_day(value):
+    return ARABIC_WEEKDAYS[value.weekday()] + " " + value.isoformat()
+
+
+def system_verified(question, today, catalog):
+    """What the backend fixed without the model, in words, for the plan reviewer: the period of a fixed phrase
+    («الأسبوع الماضي» = 22–28 November) and the owner's glossary definitions. On 2026-12-03 the reviewer
+    recomputed «الأسبوع الماضي» itself (wrong weekday, wrong week) and rejected correctly grounded plans.
+    Returns (descriptions, whether the date field and its bounds are both fixed by the backend)."""
+    verified = []
+    for condition, _, word in glossary_conditions(question, catalog):
+        verified.append(f"«{word}» = {condition['field']} {condition['operator']} «{condition.get('value', '')}» "
+                        "(تعريف صاحب المستودع في القاموس)")
+    period = relative_period(question)
+    if period is None or not today:
+        return verified, False
+    day = date.fromisoformat(today) if isinstance(today, str) else today
+    start, end = period_bounds(*period, day)
+    named = period_field(question)
+    term = None if named else next((t for t in GLOSSARY if t.get("periodField") and
+                                    glossary_conditions(question, catalog, [t])), None)
+    field = named or (term or {}).get("periodField")
+    last = date.fromordinal(end.toordinal() - 1)
+    bounds = f"من {arabic_day(start)} حتى {arabic_day(last)} شاملًا (اليوم {arabic_day(day)}، الأسبوع يبدأ الأحد)"
+    if field is None:
+        verified.append("حدود الفترة الزمنية في السؤال محسوبة بالنظام: " + bounds + ". اختيار حقل التاريخ من الخطة.")
+        return verified, False
+    reason = "مذكور في السؤال" if named else "تعريف صاحب المستودع: لا يوجد حقل تاريخ خاص، فتُحسب الفترة بهذا الحقل"
+    verified.append(f"الفترة على {DATE_FIELD_LABELS.get(field, field)} ({reason}): {bounds}")
+    return verified, True
+
+
+_DATE_ISSUE = re.compile(r"\d{4}-\d{2}-\d{2}|تاريخ|اسبوع|أسبوع|الشهر|شهر|يوم|سنة|السنه|period|date|week|month|day|year|"
+                         r"created|modified|إنشاء|انشاء|تعديل|يناير|فبراير|مارس|أبريل|مايو|يونيو|"
+                         r"يوليو|أغسطس|سبتمبر|أكتوبر|نوفمبر|ديسمبر|جمعة|خميس|سبت|أحد", re.IGNORECASE)
+
+
+def review_accepts(review, dates_verified):
+    """(accepted, checks) of a plan review. When the backend fixed the date field and its bounds, a complaint about
+    dates only is the reviewer's own (fallible) arithmetic, not a plan error."""
+    checks = {key: getattr(review, key) for key in
+              ("outputMatches", "scopeMatches", "conditionsMatch", "fieldsMatch", "datesMatch")}
+    if all(checks.values()) and not review.issues:
+        return True, checks
+    if dates_verified:
+        failed = {key for key, ok in checks.items() if not ok}
+        if failed <= {"datesMatch", "conditionsMatch"} and all(_DATE_ISSUE.search(i) for i in review.issues):
+            print("Stage=PLAN_REVIEW_DATE_OVERRIDE RequestId=" + REQUEST_ID.get() + " Failed=" + json.dumps(sorted(failed)) +
+                  " Issues=" + json.dumps(review.issues, ensure_ascii=False)[:600], flush=True)
+            return True, {**checks, **{key: True for key in failed}}
+    return False, checks
+
+
 def ground_folder_scopes(request, question, catalog=None):
-    """Apply an explicit «مجلد X»: every folder named X, never an invented template or name filter."""
+    """Apply an explicit «مجلد X»: every folder named X, never an invented template or name filter.
+    A clarification of a question that only asks for one named folder's contents lists that folder."""
+    templates = (catalog or {}).get("templates") or ()
+    scope = folder_scope(question, templates)
+    if (scope is not None and len(request.reports) == 1 and request.reports[0].operation == "clarify" and
+            plain_folder_listing(question, templates)):
+        clarified = request.reports[0]
+        request.reports[0] = RoutePlan.model_validate({"operation": "search", "resultType": "documents", "requiresFilter": True,
+            "title": ("محتويات مجلد «" + scope[0] + "»")[:120], "question": clarified.question, "limit": clarified.limit,
+            "folderName": scope[0]})
+        request.clarification = request.clarificationQuestion = None
+        print("Stage=FOLDER_NOT_CLARIFIED RequestId=" + REQUEST_ID.get() + " Folder=" + json.dumps(scope[0], ensure_ascii=False), flush=True)
     for report in request.reports:
         planned = {"operation": report.operation, "folderName": report.folderName, "folderId": report.folderId,
                    "includeSubfolders": report.includeSubfolders, "template": report.template, "name": report.name,
@@ -558,6 +639,13 @@ def ground_catalog_scopes(request, question, catalog):
                    "requiresFilter": report.requiresFilter,
                    "filters": report.filters.model_dump(exclude_none=True) if report.filters is not None else None}
         grounded = ground_catalog_scope(planned, question, catalog)
+        # «وثائق قالب نشر الوثائق …» also came back as the folder «نشر الوثائق» (2026-12-05): a template name the
+        # question never calls a folder is no folder.
+        if (report.folderName and report.folderId is None and grounded["template"] and
+                normalize_arabic(report.folderName).replace(" ", "") == normalize_arabic(grounded["template"]).replace(" ", "") and
+                folder_scope(question, catalog.get("templates") or ()) is None):
+            print("Stage=TEMPLATE_NOT_FOLDER RequestId=" + REQUEST_ID.get() + " Folder=" + json.dumps(report.folderName, ensure_ascii=False), flush=True)
+            report.folderName, report.includeSubfolders = None, False
         if grounded is planned:
             continue
         report.template, report.name, report.requiresFilter = grounded["template"], grounded["name"], grounded["requiresFilter"]
@@ -568,13 +656,144 @@ def ground_catalog_scopes(request, question, catalog):
     return request
 
 
-def ground_value_scopes(request, question, catalog):
-    """Apply a List-field choice the question names («تحت الإجراء») and glossary terms («مؤرشفة»), see value_grounding.py."""
+def _without_unwritten_ids(node, written):
+    """The filter without entryId conditions on a number the user never wrote: «الوثائق اللي مش عليها وسم تم الرفض»
+    came back with «entryId ≠ 10001», and «التاج بتاعها تم الاعتماد» with «entryId ≠ 0» (2026-12-06)."""
+    if not isinstance(node, dict):
+        return node
+    if node.get("conditions") is not None:
+        kept = [child for child in (_without_unwritten_ids(c, written) for c in node["conditions"]) if child is not None]
+        return None if not kept else kept[0] if len(kept) == 1 else {**node, "conditions": kept}
+    if str(node.get("field") or "").lower() in ("entryid", "entry_id", "id") and node.get("tag") is None:
+        numbers = {int(n) for n in re.findall(r"\d+", str(node.get("value") or "") + " " + str(node.get("upper") or ""))}
+        if not numbers or not numbers <= written:
+            return None
+    return node
+
+
+def drop_invented_ids(request, question, history):
+    """Remove entry and folder IDs the user never wrote.
+
+    qwen3:8b filled entryIds with 10001, 10002 … in about one plan in five (2026-12-05), and the site rejects any ID
+    that is not in the question or the conversation («خطة الذكاء الاصطناعي غير صالحة»). The same check as the site:
+    every number written in the question and the history turns. An entryId filter condition on such a number goes too."""
+    context = (question or "") + " " + " ".join(str(turn.get("text") or "") for turn in history or [] if isinstance(turn, dict))
+    written = {int(number) for number in re.findall(r"\d+", context)}
+    for index, report in enumerate(request.reports):
+        ids = [entry for entry in report.entryIds if entry in written]
+        folder = report.folderId if report.folderId in written else None
+        planned = report.filters.model_dump(exclude_none=True) if report.filters is not None else None
+        filters = _without_unwritten_ids(planned, written)
+        if ids == report.entryIds and folder == report.folderId and filters == planned:
+            continue
+        changed = report.model_dump(by_alias=True, exclude_none=True)
+        changed["entryIds"] = ids
+        changed["filters"] = filters
+        changed.pop("folderId", None) if folder is None else changed.update(folderId=folder)
+        if not any(changed.get(key) for key in ("filters", "field", "template", "folderId", "folderName", "name", "entryIds", "from")):
+            changed["requiresFilter"] = False
+        print("Stage=INVENTED_IDS_DROPPED RequestId=" + REQUEST_ID.get() + " EntryIds=" + json.dumps(report.entryIds) +
+              " FolderId=" + json.dumps(report.folderId), flush=True)
+        request.reports[index] = RoutePlan.model_validate(changed)
+    return request
+
+
+def without_duplicate_reports(request):
+    """Keep one of several identical reports: «how many documents per template?» came back as the same search twice
+    (2026-12-05), which also hid the breakdown it asked for."""
+    kept, seen = [], set()
+    for report in request.reports:
+        key = json.dumps(report.model_dump(by_alias=True, exclude={"title"}), ensure_ascii=False, sort_keys=True, default=str)
+        if key not in seen:
+            seen.add(key)
+            kept.append(report)
+    if len(kept) != len(request.reports):
+        print("Stage=DUPLICATE_REPORTS_DROPPED RequestId=" + REQUEST_ID.get() + " Count=" + str(len(request.reports) - len(kept)), flush=True)
+        request.reports = kept
+    return request
+
+
+_FIELDS_WORDS = re.compile(r"(?<!\w)[وفبل]{0,2}(?:ال)?(?:حقول|fields|metadata)(?!\w)")
+_TEMPLATES_WORDS = re.compile(r"(?<!\w)[وفبل]{0,2}(?:ال)?(?:قوالب|تمبلتس|تمبلتات|templates)(?!\w)")
+_DOCUMENT_WORDS = re.compile(r"(?<!\w)[وفبل]{0,2}(?:ال)?(?:وثيقه|وثائق|وثايق|مستند|مستندات|ملف|ملفات|documents?|files?|entries)(?!\w)")
+
+
+def ground_schema_questions(request, question, catalog):
+    """A question about which fields or templates exist, planned as a search of the whole repository, becomes the
+    definitions it asks for: «ما الحقول والقوالب المتاحة للبحث؟» was searched (2026-12-05). Fields → schema,
+    templates only → templates. A question about documents stays a search."""
+    if len(request.reports) != 1:
+        return request
+    report = request.reports[0]
+    text = normalize_arabic(question).lower()
+    if (report.operation != "search" or report.filters or report.template or report.folderName or report.folderId
+            or report.name or report.entryIds or report.groupFields or _DOCUMENT_WORDS.search(text)):
+        return request
+    operation = "schema" if _FIELDS_WORDS.search(text) else "templates" if _TEMPLATES_WORDS.search(text) else None
+    if operation is None:
+        return request
+    request.reports[0] = RoutePlan.model_validate({"operation": operation, "resultType": "schema", "requiresFilter": False,
+                                                   "title": report.title, "question": report.question, "limit": report.limit})
+    request.clarification = request.clarificationQuestion = None
+    print("Stage=SCHEMA_GROUNDED RequestId=" + REQUEST_ID.get() + " Planned=" + report.operation + " Operation=" + operation, flush=True)
+    return request
+
+
+def ground_count_only(request, question, catalog):
+    """A question asking only for a total («كم عدد الوثائق في المستودع؟») is the count card, see
+    breakdown_grounding.count_only_question. Only a single plain document list is changed."""
+    if len(request.reports) != 1 or not count_only_question(question):
+        return request
+    report = request.reports[0]
+    # Every plan has a page limit; a list the user bounded («أحدث 5») has allResults=false.
+    if report.operation != "search" or report.countOnly or report.content or report.groupFields or report.entryIds or not report.allResults:
+        return request
+    changed = report.model_dump(by_alias=True, exclude_none=True)
+    changed.update(countOnly=True, resultType="count")
+    try:
+        counted = RoutePlan.model_validate(changed)
+    except ValueError:
+        return request
+    print("Stage=COUNT_ONLY_GROUNDED RequestId=" + REQUEST_ID.get(), flush=True)
+    request.reports[0] = counted
+    return request
+
+
+def ground_breakdowns(request, question, catalog):
+    """A count question asking for one count per template or period («كم عدد الوثائق حسب القالب»، «في كل شهر») that
+    the model planned as one total or a list becomes a group (see breakdown_grounding.py)."""
+    dimensions = breakdown_dimensions(question, catalog)
+    if not dimensions or len(request.reports) != 1:
+        return request
+    report = request.reports[0]
+    if report.operation not in ("search", "content") or report.groupFields or report.name or report.entryIds:
+        return request
+    changed = report.model_dump(by_alias=True, exclude_none=True)
+    changed.update(operation="group", resultType="statistics", countOnly=False, content=False, groupFields=dimensions,
+                   metrics=[{"function": "count", "field": "entryId"}], sortField=dimensions[0]["field"])
+    changed.pop("sort", None)
+    if dimensions[0]["field"] == "template":
+        changed.pop("template", None)
+        if not any(changed.get(key) for key in ("filters", "field", "folderId", "folderName", "name", "from")):
+            changed["requiresFilter"] = False
+    try:
+        grouped = RoutePlan.model_validate(changed)
+    except ValueError:
+        return request
+    print("Stage=BREAKDOWN_GROUNDED RequestId=" + REQUEST_ID.get() + " Planned=" + report.operation +
+          " GroupFields=" + json.dumps(dimensions, ensure_ascii=False), flush=True)
+    request.reports[0] = grouped
+    return request
+
+
+def ground_value_scopes(request, question, catalog, option=None):
+    """Apply a List-field choice the question names («تحت الإجراء») and glossary terms («مؤرشفة»), see value_grounding.py.
+    option is the clarification option the user picked, when it chose no catalog field."""
     for report in request.reports:
         planned = {"operation": report.operation, "folderName": report.folderName, "template": report.template,
                    "requiresFilter": report.requiresFilter,
                    "filters": report.filters.model_dump(exclude_none=True) if report.filters is not None else None}
-        grounded = ground_field_values(planned, question, catalog)
+        grounded = ground_field_values(planned, question, catalog, option=option)
         if grounded is planned:
             continue
         report.template, report.requiresFilter = grounded["template"], grounded["requiresFilter"]
@@ -1335,6 +1554,15 @@ PLAN_REVIEW_SYSTEM += SEMANTIC_RULES
 INTENT_SYSTEM += SEMANTIC_RULES
 
 
+def cache_friendly_json(payload):
+    """The request as JSON with the repository catalog and glossary first and the question after them. A prompt that
+    starts like the previous one lets Ollama reuse its cached prefix instead of reading the catalog again."""
+    first = ("catalog", "businessGlossary")
+    ordered = {key: payload[key] for key in first if key in payload}
+    ordered.update((key, value) for key, value in payload.items() if key not in first)
+    return json.dumps(ordered, ensure_ascii=False, separators=(",", ":"))
+
+
 def plan_reports(model, payload, *, budget_seconds=None, max_tokens=1536, review_intent=False, interpret_intent=False, trace_path=None):
     started = time.monotonic()
     # Opt-in local diagnostics contain only planning data, never API headers,
@@ -1405,11 +1633,14 @@ def plan_reports(model, payload, *, budget_seconds=None, max_tokens=1536, review
         model_payload['contextMode'] = 'clarification_reply'
     if clarification_context:
         model_payload["clarificationContext"] = clarification_context
+    # Date grounding reads the request with the chosen option: «(أ) وثائق أُنشئت ...» names the date field.
+    # Only dates: an option's other words («نعم») are no field values.
+    grounding_question = model_payload["question"] + (" " + choice if choice is not None and selection is None else "")
     clarification_guidance = """
 If clarificationContext.selectedOption exists, it is the exact displayed option selected by the user. question contains the original complete request, currentReply contains the verbatim selection. Use clarification_reply. clarificationContext.selection, when present, is the exact live field/template chosen by the user; use its name and type while preserving the original operation and ALL conditions. Never interpret the menu number as a field value, document ID or count. An option chooses a field/template only, not an unstated comparison. Do not re-offer that same field menu. For a full restatement, use all explicit details in the current question; it can resolve the pending ambiguity. Do not ask the same clarification when the supplied name uniquely matches the live catalog. Ordinal replies such as الثانية mean the corresponding displayed option. If ambiguity remains, ask specifically for the missing condition, not for details already supplied."""
     messages = [SystemMessage(content=(ROUTE_SYSTEM if interpret_intent else DIRECT_PLAN_SYSTEM) +
                 SEARCH_REFERENCE + SEMANTIC_FIELDS + clarification_guidance),
-                HumanMessage(content=json.dumps(model_payload, ensure_ascii=False, separators=(",", ":")))]
+                HumanMessage(content=cache_friendly_json(model_payload))]
     def invoke_plan(call_messages, schema, tokens, diagnostics=False):
         profile = model_profile(getattr(model, "model", ""), schema.__name__)
         input_bytes = sum(len(str(m.content).encode("utf-8")) for m in call_messages)
@@ -1475,7 +1706,7 @@ If clarificationContext.selectedOption exists, it is the exact displayed option 
                 intent_messages.append(SystemMessage(content="Interpret again using the active request context. Select clarification_reply for a pending clarification answer or followup for a genuine reference; otherwise current. Quote only the selected user request and its current reply. Fix evidence error: " + str(error)))
     def set_intent(value):
         model_payload["questionIntent"] = value.model_dump()
-        messages[1] = HumanMessage(content=json.dumps(model_payload, ensure_ascii=False, separators=(",", ":")))
+        messages[1] = HumanMessage(content=cache_friendly_json(model_payload))
         print("Stage=QUESTION_INTENT RequestId=" + REQUEST_ID.get() + " ContextMode=" + value.contextMode + " Outputs=" + json.dumps(
             [{"resultType": output.resultType, "conditionShape": output.conditionShape} for output in value.outputs]), flush=True)
     def response_with_context(request):
@@ -1499,17 +1730,25 @@ If clarificationContext.selectedOption exists, it is the exact displayed option 
                 context_mode = 'clarification_reply' if choice is not None else json.loads(content).get("contextMode", "current")
                 if context_mode not in ("current", "followup", "clarification_reply"):
                     raise ValueError("Invalid request context mode")
+                # With nothing asked before, the question is new: qwen3:8b called «list the subfolders of folder X» a
+                # clarification reply twice, and the rejections ended in a generic clarification (2026-12-06).
                 if context_mode == "clarification_reply" and clarification_context is None:
-                    raise ValueError("No pending clarification exists for this reply")
+                    print("Stage=CONTEXT_MODE_CORRECTED RequestId=" + REQUEST_ID.get() + " Planned=clarification_reply", flush=True)
+                    context_mode = "current"
                 model_payload["contextMode"] = context_mode
             request = canonicalize_property_names(planner_request(content, model_payload["question"]), payload["catalog"])
-            request = ground_calendar_periods(request, model_payload["question"], payload.get("today"), payload["catalog"])
+            request = without_duplicate_reports(drop_invented_ids(request, payload["question"], payload.get("history")))
+            request = ground_calendar_periods(request, grounding_question, payload.get("today"), payload["catalog"])
             request = ground_folder_scopes(request, model_payload["question"], payload["catalog"])
             request = ground_catalog_scopes(request, model_payload["question"], payload["catalog"])
-            request = ground_value_scopes(request, model_payload["question"], payload["catalog"])
+            request = ground_value_scopes(request, model_payload["question"], payload["catalog"],
+                                          choice if choice is not None and selection is None else None)
             request = ground_name_scopes(request, model_payload["question"], payload["catalog"])
             request = ground_expanded_recycle_bin(request, model_payload["question"], payload["catalog"])
             request = ground_recycle_bin(request, model_payload["question"], payload["catalog"])
+            request = ground_breakdowns(request, model_payload["question"], payload["catalog"])
+            request = ground_count_only(request, model_payload["question"], payload["catalog"])
+            request = ground_schema_questions(request, model_payload["question"], payload["catalog"])
             print("Stage=PLANNER_DRAFT RequestId=" + REQUEST_ID.get() + " Attempt=" + str(attempt + 1) +
                   " Plans=" + json.dumps([{"operation": p.operation, "resultType": p.resultType,
                     "countOnly": p.countOnly, "hasFilter": bool(p.filters),
@@ -1530,15 +1769,18 @@ If clarificationContext.selectedOption exists, it is the exact displayed option 
                 for actual, reviewed in zip(request.reports, reviewed_plan["reports"]):
                     if actual.filters is not None:
                         reviewed["filters"] = actual.filters.model_dump(exclude_none=True)
-                review_messages = [SystemMessage(content=PLAN_REVIEW_SYSTEM + SEARCH_REFERENCE + SEMANTIC_FIELDS + clarification_guidance), HumanMessage(content=json.dumps(
-                    {**model_payload, "executionDefaults": {"scope": "entire currently selected repository",
+                verified, dates_verified = system_verified(grounding_question, payload.get("today"), payload["catalog"])
+                review_payload = {**model_payload, "executionDefaults": {"scope": "entire currently selected repository",
                         "displayLimit": 50, "ordering": "backend default; not a selection condition"},
-                        "proposedPlan": reviewed_plan},
-                    ensure_ascii=False, separators=(",", ":")))]
+                        "proposedPlan": reviewed_plan}
+                if payload.get("today"):
+                    review_payload["todayWeekday"] = arabic_day(date.fromisoformat(payload["today"]))
+                if verified:
+                    review_payload["systemVerified"] = verified
+                review_messages = [SystemMessage(content=PLAN_REVIEW_SYSTEM + SEARCH_REFERENCE + SEMANTIC_FIELDS + clarification_guidance),
+                                   HumanMessage(content=cache_friendly_json(review_payload))]
                 review = PlanIntentReview.model_validate_json(invoke_plan(review_messages, PlanIntentReview, 768))
-                checks = {key: getattr(review, key) for key in
-                          ("outputMatches", "scopeMatches", "conditionsMatch", "fieldsMatch", "datesMatch")}
-                accepted = all(checks.values()) and not review.issues
+                accepted, checks = review_accepts(review, dates_verified)
                 print("Stage=PLAN_INTENT_REVIEW RequestId=" + REQUEST_ID.get() + " Attempt=" + str(attempt + 1) +
                       " Accepted=" + str(accepted) + " Checks=" + json.dumps(checks), flush=True)
                 if not accepted:

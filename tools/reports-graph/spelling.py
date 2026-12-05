@@ -141,14 +141,16 @@ def _vocabulary(catalog, glossary):
 def _correct_word(token, known, domain):
     lead, core, trail = _EDGE.match(token).groups()
     word = normalize_arabic(core)
-    if not word or any(c.isdigit() for c in word) or word in known or any(stem in known for _, stem, _ in _splits(word)):
+    # A noun ending in ة writes it ت before a pronoun: «ارشفتها» is أرشفة + ها, no slip (2026-12-03 it became «أرشفةها»).
+    if not word or any(c.isdigit() for c in word) or word in known or any(
+            stem in known or (suffix and stem.endswith("ت") and stem[:-1] + "ه" in known) for _, stem, suffix in _splits(word)):
         return None
     found = []
     for prefix, stem, suffix in _splits(word):
         for key, display in domain.items():
             distance = _distance(stem, key)
             if distance is not None:
-                found.append((distance, prefix + display + suffix))
+                found.append((distance, prefix + (display[:-1] + "ت" if suffix and display.endswith("ة") else display) + suffix))
     if not found:
         # Only then an English word in Arabic letters: «التمبلييت» → «القالب».
         for prefix, stem, suffix in _splits(word):

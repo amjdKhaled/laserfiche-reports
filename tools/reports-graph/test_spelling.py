@@ -69,6 +69,11 @@ class CatalogNameTests(unittest.TestCase):
         self.assertEqual("الوثائق اللي حالتها تحت الاجراء", fixed("الوثائق اللي حالتها تحت الاجرا"))
         self.assertEqual("كم وثيقة جاهز للاتلاف؟", fixed("كم وثيقة جاهزة للإتلاف؟"))
 
+    def test_noun_with_pronoun_is_no_slip(self):
+        # «ارشفتها» is أرشفة + ها (ة written ت); on 2026-12-03 it became «أرشفةها» and missed the glossary.
+        self.assertEqual("ماهي الوثائق اللتي تم ارشفتها في الاسبوع الماضي؟",
+                         fixed("ماهي الوثائق اللتي تم ارشفتها في الاسبوع الماضي؟"))
+
     def test_corrections_are_reported(self):
         self.assertEqual([("قلاب", "قالب"), ("التعمم", "التعميم")],
                          correct_spelling("وثائق قلاب التعمم", CATALOG, GLOSSARY)[1])

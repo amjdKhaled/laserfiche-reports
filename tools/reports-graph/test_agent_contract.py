@@ -83,7 +83,8 @@ class AgentContractTests(unittest.TestCase):
         plan = {'operation': 'search', 'title': 'تقرير وثائق', 'selection': selection}
         catalog = {'fields': [{'name': 'الموعد', 'fieldType': 'Date'}, {'name': 'الحالة', 'fieldType': 'String'}], 'templates': ['عقود']}
         model = FakeModel([json.dumps({'reports': [plan]})])
-        result = plan_reports(model, {'question': 'طلب طبيعي', 'catalog': catalog})['reports'][0]
+        # The folder ID is in the question: IDs the user never wrote are dropped, as the site rejects them.
+        result = plan_reports(model, {'question': 'طلب طبيعي في المجلد 10', 'catalog': catalog})['reports'][0]
         self.assertEqual(result['template'], 'عقود')
         self.assertEqual(result['folderId'], 10)
         self.assertEqual(result['filters']['conditions'][0]['field'], 'الموعد')

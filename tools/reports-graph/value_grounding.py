@@ -90,6 +90,37 @@ def _value(question, catalog, grounded_names=()):
     return key, pairs, asked
 
 
+_QUOTED = re.compile(r"[«“\"]\s*([^»”\"]{1,60}?)\s*[»”\"]")
+# Words in many field names that name no field on their own.
+_COMMON = {"وثيقه", "وثائق", "مستند", "ملف", "حاله", "نوع", "تاريخ", "رقم", "اسم", "document", "status", "type", "date", "name"}
+
+
+def _content_words(text):
+    words = set()
+    for word in re.findall(r"\w+", _key(text).lower()):
+        word = re.sub(r"^[وفبل]{0,2}ال(?=\w{3})", "", word)
+        if len(word) >= 4 and word not in _COMMON:
+            words.add(word)
+    return words
+
+
+def _quoted_field_value(question, catalog):
+    """(choice, [(field, value)], quoted text) for a quoted choice («نعم») of the one List field whose name shares a
+    word with the rest of the question: «وحالة الأرشفة فيها «نعم»» is «هل تريد ارشفة الوثيقة؟» = «نعم». Such
+    choices are too common to ground alone, and the model dropped this one (2026-12-05). Negated: left to the planner."""
+    text = _key(question)
+    quotes = list(_QUOTED.finditer(text))
+    if len(quotes) != 1 or re.search(_NEGATED, text[:quotes[0].start()]):
+        return None
+    quoted = quotes[0].group(1).strip()
+    words = _content_words(text[:quotes[0].start()] + " " + text[quotes[0].end():])
+    pairs = [(field["name"], value) for field in catalog.get("fields") or [] for value in field.get("listValues") or []
+             if _key(value) == quoted and _content_words(field["name"]) & words]
+    if len({field for field, _ in pairs}) != 1:
+        return None
+    return quoted, pairs[:1], quotes[0].group(0)
+
+
 def _load_glossary():
     path = Path(os.environ.get("REPORTS_GLOSSARY") or Path(__file__).with_name("glossary.json"))
     try:
@@ -139,20 +170,25 @@ def _without_fields(node, fields, phrases=()):
     return node
 
 
-def ground_field_values(plan, question, catalog, glossary=None):
-    """Return the plan dict with the named List choice and glossary terms applied, or the plan unchanged."""
+def ground_field_values(plan, question, catalog, glossary=None, option=None):
+    """Return the plan dict with the named List choice and glossary terms applied, or the plan unchanged.
+
+    option is the clarification option the user picked («أ»): only its quoted choice counts. «(أ) وثائق أُنشئت في
+    الأسبوع الماضي وحالة الأرشفة فيها «نعم»» lost the archive condition after the reply «أ» (2026-12-06); its other
+    words are no field values."""
     if plan.get("operation") not in ("search", "group", "content"):
         return plan
     names = [plan.get("folderName"), *(name for name, _ in template_mentions(question, catalog)),
              *(name for name, _ in mentioned_tags(question, catalog))]
-    value = _value(question, catalog, names)
+    value = _value(question, catalog, names) or _quoted_field_value(question, catalog) or (
+        _quoted_field_value(option, catalog) if option else None)
     terms = glossary_conditions(question, catalog, glossary)
     if value is None and not terms:
         return plan
     # Conditions the question never states go first: with «القرارات المؤرشفة» the model also asked for
     # Status = «تم الارشفة» (2026-10-29).
     asked = [name for name in names if name] + ([value[2]] if value else []) + [word for _, _, word in terms]
-    filters = without_unasked_fields(plan.get("filters"), question, asked)
+    filters = without_unasked_fields(plan.get("filters"), question + (" " + option if option else ""), asked)
     grounded = dict(plan)
     if value is not None:
         phrase, pairs, _ = value

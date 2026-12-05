@@ -21,5 +21,26 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(selected_option('١', {'prompt': prompt}), 'حقل «تاريخ العقد»')
         self.assertIn('اكتب رقم الخيار', prompt)
 
+class InlineOptionTests(unittest.TestCase):
+    # The model's own clarification on 2026-12-03; the reply «أ» was taken as a new question.
+    prompt = ('لا يوجد حقل «تاريخ الأرشفة» في المستودع. هل تقصد: (أ) وثائق **أُنشئت** في الأسبوع الماضي وحالة الأرشفة فيها «نعم»، '
+              'أم (ب) وثائق **عُدِّلت** (آخر تعديل) في الأسبوع الماضي وحالة الأرشفة فيها «نعم»؟')
+
+    def test_letters_ordinals_and_numbers_select_an_option(self):
+        context = {'question': 'ماهي الوثائق اللتي تم ارشفتها في الاسبوع الماضي؟', 'prompt': self.prompt}
+        for reply in ('أ', 'ا', '(أ)', 'الأول', 'الخيار الأول', '1', '١'):
+            self.assertIn('أُنشئت', selected_option(reply, context))
+        for reply in ('ب', 'الثانية', 'التاني', '2', 'second'):
+            self.assertIn('عُدِّلت', selected_option(reply, context))
+
+    def test_other_replies_are_no_selection(self):
+        context = {'question': 'س', 'prompt': self.prompt}
+        for reply in ('ج', '3', 'وثائق الأسبوع الماضي', 'أنشئت'):
+            self.assertIsNone(selected_option(reply, context))
+
+    def test_letters_also_pick_from_a_numbered_menu(self):
+        self.assertEqual('حقل «الثاني»', selected_option('ب', SelectionTests.context))
+
+
 if __name__ == '__main__':
     unittest.main()
