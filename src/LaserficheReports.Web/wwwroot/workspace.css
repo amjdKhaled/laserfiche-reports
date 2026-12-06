@@ -119,6 +119,30 @@ body,input,button,textarea,select{font-family:var(--isb-font)}
 .login-card button[type=submit]:hover{background:var(--isb-blue-hover)}
 .login-card #discover-repositories{background:var(--isb-tint);color:var(--isb-blue);border:1px solid var(--isb-border)}
 .login-card #login-error{color:var(--isb-danger)}
+.login-card .repository-native{display:none}
+.login-card .icon{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.repository-picker{position:relative}
+.login-card .repository-button{display:flex;align-items:center;gap:10px;width:100%;margin:0;padding:11px 14px;background:var(--isb-field);border:1px solid var(--isb-border);border-radius:11px;color:var(--isb-ink);font:inherit;font-size:15px;text-align:start;cursor:pointer;transition:border-color .15s,background .15s}
+.login-card .repository-button:hover{border-color:#B9C9D6;background:#EAF1F6}
+.login-card .repository-button[aria-expanded=true]{border-color:var(--isb-blue);background:var(--isb-surface)}
+.login-card .repository-button.denied{border-color:var(--isb-danger)}
+.login-card .repository-button>.icon:first-child{color:var(--isb-blue)}
+.repository-button #repository-button-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.repository-chevron{color:var(--isb-slate);transition:transform .15s}
+.repository-button[aria-expanded=true] .repository-chevron{transform:rotate(180deg)}
+.repository-menu{position:absolute;inset-inline:0;top:calc(100% + 6px);z-index:5;margin:0;padding:6px;list-style:none;background:var(--isb-surface);border:1px solid var(--isb-border);border-radius:12px;box-shadow:0 14px 34px -12px rgba(20,38,51,.35);max-height:248px;overflow-y:auto;scrollbar-width:thin}
+.repository-menu:focus{outline:none}
+.repository-option{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:8px;color:var(--isb-ink);font-size:15px;cursor:pointer}
+.repository-option .icon{color:var(--isb-muted)}
+.repository-option .repository-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.repository-option.active{background:var(--isb-field)}
+.repository-option[aria-selected=true]{background:var(--isb-tint);color:var(--isb-blue);font-weight:600}
+.repository-option[aria-selected=true] .icon{color:var(--isb-blue)}
+.repository-current{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:500;color:var(--isb-success);background:var(--isb-success-bg);border-radius:20px;padding:2px 9px 2px 8px}
+.repository-current .icon{width:13px;height:13px;color:inherit;stroke-width:2.4}
+@media(prefers-reduced-motion:reduce){.repository-button,.repository-chevron{transition:none}}
+.login-card .repository-problem{color:var(--isb-danger);background:var(--isb-danger-bg);border:1px solid #F0C9C4;border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.8;margin-top:12px}
+.login-card .repository-problem::before{content:"";display:inline-block;width:14px;height:14px;margin-inline-end:7px;vertical-align:-2px;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='5' y='11' width='14' height='10' rx='2'/%3E%3Cpath d='M8 11V7a4 4 0 0 1 8 0v4'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='5' y='11' width='14' height='10' rx='2'/%3E%3Cpath d='M8 11V7a4 4 0 0 1 8 0v4'/%3E%3C/svg%3E") center/contain no-repeat}
 .login-card button:focus-visible{outline:3px solid var(--isb-gold);outline-offset:3px}
 @media(min-width:761px) and (max-width:1200px){.shell .sidebar{width:212px}.shell .topbar{padding:8px 18px}.shell .messages{padding:20px}.shell .suggestions{grid-template-columns:1fr}}
 @media(max-width:760px){.shell .sidebar{width:100%;padding:12px 16px;display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:12px}.shell .brand{margin:0}.shell .brand-logo{width:42px;height:37px}.shell .brand strong{font-size:13px}.shell .brand small{display:none}.shell .new-chat{width:auto;font-size:11px;padding:10px}.shell .topbar{min-height:0;padding:16px}.shell .topbar h1{font-size:19px}.shell .top-actions{gap:6px}.shell .tabs button{font-size:11px;padding:8px 10px}.shell .logout{font-size:11px;padding:8px}.shell .repository-badge{font-size:11px}.shell .messages{padding:20px 14px}.shell .message.user{max-width:92%}.shell .message.assistant .bubble{padding:16px}.shell .composer{width:calc(100% - 28px);min-height:64px}.shell .welcome{margin:4vh auto}.shell .welcome h2{font-size:23px}.shell .suggestions{grid-template-columns:1fr;margin-top:20px;gap:9px}.shell .suggestions button{padding:12px 16px}.shell #docs-view{padding:17px}}

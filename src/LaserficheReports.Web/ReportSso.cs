@@ -93,7 +93,7 @@ internal static class ReportSso
         if (!string.IsNullOrEmpty(error))
         {
             logger.LogWarning("[SSO] The Repository API returned {Error}.", error);
-            return Failed("provider");
+            return Failed(ProviderReason(error));
         }
         if (string.IsNullOrEmpty(code) || string.IsNullOrEmpty(state) || pending is null ||
             !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(pending), Encoding.UTF8.GetBytes(state)))
@@ -129,7 +129,7 @@ internal static class ReportSso
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
                 logger.LogError(exception, "[SSO] Token exchange failed for repository {Repository}.", repository.RepositoryId);
-                return Failed("exchange");
+                return Failed(ExchangeReason(exception));
             }
             if (!exchanged) return Failed("exchange");
 
@@ -164,6 +164,14 @@ internal static class ReportSso
         "&redirect_uri=" + Uri.EscapeDataString(redirectUri) + "&state=" + Uri.EscapeDataString(state) +
         "&code_challenge=" + Uri.EscapeDataString(challenge) + "&code_challenge_method=S256" +
         (forceLogin ? "&prompt=login" : "");
+
+    // An account Laserfiche refuses in the chosen repository returns to the repository picker with
+    // "no access" instead of the general sign-in failure (2026-12-06).
+    internal static string ProviderReason(string error) =>
+        string.Equals(error, "access_denied", StringComparison.OrdinalIgnoreCase) ? "denied" : "provider";
+
+    internal static string ExchangeReason(Exception exception) =>
+        exception is LaserficheReports.Domain.Exceptions.LaserficheException { StatusCode: 401 or 403 } ? "denied" : "exchange";
 
     private static IResult Failed(string reason) => Results.Redirect("/?sso_error=" + reason);
 

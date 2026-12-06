@@ -160,6 +160,8 @@ async function api(url, options) {
     body = await response.json().catch(() => ({}));
   } catch (error) {
     if (timeout.aborted) throw new Error('انتهت مهلة الطلب المحددة بساعة. أعد المحاولة أو ضيّق نطاق التقرير.');
+    // The browser's own text (Failed to fetch) never reaches the customer (2026-12-06).
+    if (error?.name === 'TypeError') throw new Error('تعذر الاتصال بخادم التقارير. تأكد من الاتصال ثم أعد المحاولة.');
     throw error;
   } finally { activeRequests.delete(controller); }
   if (epoch !== sessionEpoch) throw new Error('تغيّرت جلسة المستودع؛ تم تجاهل نتيجة الطلب السابق.');
@@ -186,7 +188,7 @@ function openSession(username, repository, server, generation) {
   sessionServer = server || '';
   $('active-repository').textContent = sessionRepository || 'غير محدد';
   $('signed-in-user').textContent = username || '—';
-  $('repository-id').value = sessionRepository;
+  chooseRepository(sessionRepository);
   documentsPage = 1;
   $('documents').replaceChildren();
   $('statuses').replaceChildren();
@@ -225,12 +227,150 @@ const ssoErrors = {
   state: 'انتهت صلاحية محاولة الدخول. اضغط زر الدخول مرة أخرى.',
   exchange: 'تعذر إكمال الدخول الموحد مع Laserfiche. راجع سجل التطبيق.',
   configuration: 'إعدادات الدخول الموحد غير مكتملة. راجع appsettings.Local.json.',
-  repository: 'اسم المستودع غير صالح.'
+  repository: 'اسم المستودع غير صالح.',
+  denied: 'ليس لديك صلاحية على هذا المستودع. اطلبها من مسؤول النظام، أو اختر مستودعًا آخر.'
 };
 function startSso(otherAccount) {
-  location.href = '/login/StartSso?repository=' + encodeURIComponent($('repository-id').value.trim()) +
+  const repository = $('repository-id').value.trim();
+  // Named in the no-access message if Laserfiche refuses this repository and the page comes back.
+  try { sessionStorage.setItem('reports-sso-target', repository); } catch {}
+  location.href = '/login/StartSso?repository=' + encodeURIComponent(repository) +
     (otherAccount ? '&forceLogin=true' : '');
 }
+// The repository picker (chosen 2026-12-06): the repositories come from Laserfiche to choose from, never typed.
+// The Admin Portal is asked before the page leaves the open repository; a refusal stays on this card.
+let repositoryChoices = [];
+const sameRepository = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
+function chooseRepository(id, list = repositoryChoices) {
+  const entries = [];
+  for (const repo of list) if (repo?.id && !entries.some(entry => sameRepository(entry.id, repo.id))) entries.push(repo);
+  if (id && !entries.some(entry => sameRepository(entry.id, id))) entries.unshift({ id, name: id });
+  repositoryChoices = entries;
+  const select = $('repository-id');
+  select.replaceChildren(...entries.map(repo => {
+    const option = el('option', '', repositoryLabel(repo));
+    option.value = repo.id;
+    return option;
+  }));
+  const chosen = entries.find(entry => sameRepository(entry.id, id)) || entries[0];
+  select.value = chosen ? chosen.id : '';
+  renderRepositoryMenu();
+}
+const repositoryLabel = repo => repo.name && !sameRepository(repo.name, repo.id) ? `${repo.name} (${repo.id})` : repo.id;
+// The styled list over the hidden select (asked 2026-12-06, the browser's own list looked plain): the select
+// still holds the value and fires change, so the rest of the page reads it as before.
+let repositoryActive = -1;
+function renderRepositoryMenu() {
+  const select = $('repository-id');
+  const chosen = repositoryChoices.find(repo => sameRepository(repo.id, select.value));
+  $('repository-button-text').textContent = chosen ? repositoryLabel(chosen) : 'اختر مستودعًا';
+  $('repository-menu').replaceChildren(...repositoryChoices.map((repo, index) => {
+    const item = el('li', 'repository-option');
+    item.id = `repository-option-${index}`;
+    item.setAttribute('role', 'option');
+    item.setAttribute('aria-selected', String(sameRepository(repo.id, select.value)));
+    item.append(icon('db'), el('span', 'repository-name', repositoryLabel(repo)));
+    if (sameRepository(repo.id, sessionRepository)) {
+      const badge = el('span', 'repository-current');
+      badge.append(icon('check'), document.createTextNode('الحالي'));
+      item.append(badge);
+    }
+    item.addEventListener('mousedown', event => event.preventDefault());
+    item.addEventListener('mousemove', () => { if (repositoryActive !== index) setActiveRepository(index); });
+    item.addEventListener('click', () => pickRepository(repo.id));
+    return item;
+  }));
+}
+function setActiveRepository(index) {
+  const items = [...$('repository-menu').children];
+  repositoryActive = index;
+  items.forEach((item, position) => item.classList.toggle('active', position === index));
+  if (!items[index]) return;
+  $('repository-menu').setAttribute('aria-activedescendant', items[index].id);
+  items[index].scrollIntoView({ block: 'nearest' });
+}
+function openRepositoryMenu() {
+  if (!repositoryChoices.length) return;
+  $('repository-menu').classList.remove('hidden');
+  $('repository-button').setAttribute('aria-expanded', 'true');
+  setActiveRepository(Math.max(0, repositoryChoices.findIndex(repo => sameRepository(repo.id, $('repository-id').value))));
+  $('repository-menu').focus();
+}
+function closeRepositoryMenu(focusButton = true) {
+  if ($('repository-menu').classList.contains('hidden')) return;
+  $('repository-menu').classList.add('hidden');
+  $('repository-menu').removeAttribute('aria-activedescendant');
+  $('repository-button').setAttribute('aria-expanded', 'false');
+  if (focusButton) $('repository-button').focus();
+}
+function pickRepository(id) {
+  const select = $('repository-id');
+  const changed = !sameRepository(select.value, id);
+  select.value = repositoryChoices.find(repo => sameRepository(repo.id, id))?.id ?? select.value;
+  renderRepositoryMenu();
+  closeRepositoryMenu();
+  if (changed) select.dispatchEvent(new Event('change'));
+}
+$('repository-button').onclick = () => $('repository-menu').classList.contains('hidden') ? openRepositoryMenu() : closeRepositoryMenu();
+$('repository-button').addEventListener('keydown', event => {
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); openRepositoryMenu(); }
+});
+$('repository-menu').addEventListener('keydown', event => {
+  const last = repositoryChoices.length - 1;
+  const moves = { ArrowDown: Math.min(last, repositoryActive + 1), ArrowUp: Math.max(0, repositoryActive - 1), Home: 0, End: last };
+  if (event.key in moves) { event.preventDefault(); setActiveRepository(moves[event.key]); }
+  else if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    if (repositoryChoices[repositoryActive]) pickRepository(repositoryChoices[repositoryActive].id);
+  }
+  // Escape closes only the list; the next Escape closes the picker.
+  else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeRepositoryMenu(); }
+  else if (event.key === 'Tab') closeRepositoryMenu(false);
+});
+$('repository-menu').addEventListener('focusout', event => {
+  if (event.relatedTarget !== $('repository-button')) closeRepositoryMenu(false);
+});
+document.addEventListener('click', event => { if (!event.target.closest?.('.repository-picker')) closeRepositoryMenu(false); });
+async function loadRepositoryChoices() {
+  try {
+    const answer = await api('/api/repository-picker/list');
+    chooseRepository($('repository-id').value || answer.current, answer.repositories || []);
+    if (!answer.complete && sessionRepository && $('login-error').textContent === '')
+      $('login-error').textContent = 'تعذر جلب قائمة المستودعات من Laserfiche، فيظهر المستودع الحالي فقط. أعد فتح النافذة بعد قليل.';
+  } catch {}
+}
+// Right under the list, as in the approved design; one message at a time.
+function showRepositoryProblem(message) {
+  $('login-error').textContent = '';
+  $('repository-problem').textContent = message;
+  $('repository-problem').classList.toggle('hidden', !message);
+  $('repository-button').classList.toggle('denied', !!message);
+}
+function noAccessMessage(repository) {
+  if (!repository) return ssoErrors.denied;
+  return `ليس لديك صلاحية على مستودع ${repository}. اطلبها من مسؤول النظام، أو اختر مستودعًا آخر.` +
+    (sessionRepository && !sameRepository(sessionRepository, repository) ? ` ما زلت تعمل على ${sessionRepository}.` : '');
+}
+async function openChosenRepository() {
+  const chosen = $('repository-id').value.trim();
+  if (!chosen) { $('login-error').textContent = 'اختر مستودعًا من القائمة.'; return; }
+  if (!$('login-back').classList.contains('hidden') && sameRepository(chosen, sessionRepository)) { closeRepositoryPicker(); return; }
+  showRepositoryProblem('');
+  $('sso-login').disabled = true;
+  try {
+    const answer = await api('/api/repository-picker/access?repository=' + encodeURIComponent(chosen));
+    if (answer.access === 'denied') { showRepositoryProblem(noAccessMessage(chosen)); return; }
+    if (answer.access === 'unavailable') {
+      showRepositoryProblem(`تعذر التحقق من صلاحيتك على مستودع ${chosen}. أعد المحاولة بعد قليل.`);
+      return;
+    }
+  } catch {
+    showRepositoryProblem(`تعذر التحقق من صلاحيتك على مستودع ${chosen}. تأكد من الاتصال بالخادم ثم أعد المحاولة.`);
+    return;
+  } finally { $('sso-login').disabled = false; }
+  startSso(false);
+}
+$('repository-id').addEventListener('change', () => showRepositoryProblem(''));
 // At most one automatic sign-in a minute, so a failing sign-in cannot loop.
 function allowAutoSso() {
   let last = 0;
@@ -256,7 +396,7 @@ function showLogin(switching = false) {
   $('login-back').classList.toggle('hidden', !switching);
   $('login-title').textContent = switching ? 'تغيير المستودع' : 'الدخول إلى Laserfiche Reports';
   $('sso-login').textContent = switching ? 'فتح هذا المستودع' : 'الدخول بحساب Laserfiche';
-  $('login-hint').textContent = switching ? `المستودع الحالي: ${sessionRepository}. اختر مستودعًا آخر، أو ارجع بدون تغيير.`
+  $('login-hint').textContent = switching ? `المستودع الحالي: ${sessionRepository}. اختر مستودعًا من القائمة، أو ارجع بدون تغيير.`
     : 'استخدم حساب Laserfiche للوصول إلى الوثائق المسموح لك بها.';
 }
 // Reports is given per repository in the Admin Portal. Without it the card stays up with the reason:
@@ -266,7 +406,7 @@ function showNoAccess(message, title = 'لا توجد صلاحية') {
   $('login-title').textContent = title;
   $('login-hint').textContent = message || 'لا تملك صلاحية التقارير في هذا المستودع. اطلبها من مسؤول بوابة الإدارة.';
   $('sso-login').textContent = 'إعادة المحاولة';
-  $('login-error').textContent = '';
+  showRepositoryProblem('');
 }
 function applyLoginMode() {
   $('sso-panel').classList.toggle('hidden', !ssoEnabled);
@@ -276,7 +416,7 @@ function applyLoginMode() {
 $('sso-other-account').onclick = () => startSso(true);
 $('login-form').onsubmit = async event => {
   event.preventDefault();
-  if (ssoEnabled) { startSso(false); return; }
+  if (ssoEnabled) { openChosenRepository(); return; }
   $('login-submit').disabled = true;
   $('login-error').textContent = '';
   try {
@@ -1369,7 +1509,10 @@ if (ssoError || launch.has('repository')) history.replaceState(null, '', '/');
 api('/api/session/status').then(session => {
   ssoEnabled = session.sso === true;
   applyLoginMode();
-  $('repository-id').value = launch.get('repository') || session.repository || '';
+  chooseRepository(launch.get('repository') || session.repository || '');
+  let ssoTarget = '';
+  try { ssoTarget = sessionStorage.getItem('reports-sso-target') || ''; sessionStorage.removeItem('reports-sso-target'); } catch {}
+  const ssoMessage = ssoError === 'denied' ? noAccessMessage(ssoTarget) : ssoErrors[ssoError] || ssoErrors.exchange;
   if (session.authenticated && session.username) {
     if (session.access === 'denied') { showNoAccess(); return; }
     if (session.access === 'unavailable') {
@@ -1378,10 +1521,20 @@ api('/api/session/status').then(session => {
     }
     // The saved chats arrive first, so a question resent after a silent sign-in returns to its chat.
     openSession(session.username, session.repository, session.server, session.generation).then(resendPendingQuestion);
+    // A failed switch keeps the open repository: say why on the picker instead of coming back silently.
+    if (ssoError) {
+      showLogin(true);
+      loadRepositoryChoices().then(() => { if (ssoTarget) chooseRepository(ssoTarget); });
+      if (ssoError === 'denied') showRepositoryProblem(ssoMessage); else $('login-error').textContent = ssoMessage;
+    }
     return;
   }
   showLogin();
-  if (ssoError) { $('login-error').textContent = ssoErrors[ssoError] || ssoErrors.exchange; return; }
+  loadRepositoryChoices();
+  if (ssoError) {
+    if (ssoError === 'denied') showRepositoryProblem(ssoMessage); else $('login-error').textContent = ssoMessage;
+    return;
+  }
   // Sign in automatically like the Dashboard.
   if (ssoEnabled && allowAutoSso()) startSso(false);
 }).catch(() => showLogin());
@@ -1389,14 +1542,17 @@ api('/api/session/status').then(session => {
 $('switch-repository').onclick = () => {
   if (scanning || pendingOperations) { $('active-repository').title='أوقف الفهرسة وانتظر اكتمال الطلب قبل التبديل'; return; }
   showLogin(true);
-  $('password').value=''; $('repository-id').focus(); $('repository-id').select();
+  showRepositoryProblem('');
+  $('password').value=''; $('repository-button').focus();
+  loadRepositoryChoices();
 };
 // Back from the repository picker keeps the open session as it was: the back button, Escape, or a click outside the card.
 function closeRepositoryPicker() {
   if ($('login-back').classList.contains('hidden')) return;
+  closeRepositoryMenu(false);
   $('login-layer').classList.add('hidden');
-  $('repository-id').value = sessionRepository;
-  $('login-error').textContent = '';
+  chooseRepository(sessionRepository);
+  showRepositoryProblem('');
   $('switch-repository').focus();
 }
 $('login-back').onclick = closeRepositoryPicker;
@@ -1411,9 +1567,8 @@ $('discover-repositories').onclick = async () => {
   try {
     const repositories=await api('/api/session/repositories',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({username:$('username').value.trim(),password:$('password').value,repositoryId:$('repository-id').value.trim()})});
-    $('repository-options').replaceChildren();
-    repositories.forEach(repo=>{const option=el('option','',repo.name);option.value=repo.id;$('repository-options').append(option);});
-    $('login-error').textContent=`تم العثور على ${repositories.length} مستودع. اختر من خانة المستودع ثم سجل الدخول.`;
+    chooseRepository($('repository-id').value, repositories);
+    $('login-error').textContent=`تم العثور على ${repositories.length} مستودع. اختر من قائمة المستودع ثم سجل الدخول.`;
   } catch(error) { $('login-error').textContent=error.message; }
   finally { $('discover-repositories').disabled=false; }
 };

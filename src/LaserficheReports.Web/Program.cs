@@ -340,6 +340,7 @@ app.MapGet("/api/app/status", (IConfiguration config) => Results.Ok(new
 }));
 
 app.MapReportSessions();
+app.MapRepositoryPicker();
 app.MapChatHistory();
 app.MapReportSso();
 app.MapReportLinks();

@@ -79,13 +79,26 @@ public class ReportSsoHttpTests
         Assert.Equal(1, host.Auth.Invalidations);
     }
 
-    [Fact]
-    public async Task ProviderError_ReturnsToTheLoginForm()
+    [Theory]
+    [InlineData("server_error", "provider")]
+    [InlineData("access_denied", "denied")]
+    public async Task ProviderError_ReturnsToTheLoginForm(string error, string reason)
     {
         await using var host = await Host.Start();
         await host.Redirect("/login/StartSso?repository=Demo");
-        Assert.Equal("/?sso_error=provider", await host.Redirect("/login/Callback?error=access_denied"));
+        Assert.Equal("/?sso_error=" + reason, await host.Redirect("/login/Callback?error=" + error));
         Assert.Equal(0, host.Auth.Exchanges);
+    }
+
+    [Theory]
+    [InlineData(401, "denied")]
+    [InlineData(403, "denied")]
+    [InlineData(400, "exchange")]
+    [InlineData(500, "exchange")]
+    public void RefusedExchange_SaysNoAccess_OtherFailuresStayGeneral(int status, string reason)
+    {
+        Assert.Equal(reason, ReportSso.ExchangeReason(new LaserficheException("LFDS token exchange failed.", status)));
+        Assert.Equal("exchange", ReportSso.ExchangeReason(new HttpRequestException("no route")));
     }
 
     [Theory]
