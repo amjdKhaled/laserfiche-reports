@@ -31,6 +31,23 @@ internal static class ReportLinks
         return accessible;
     }
 
+    /// <summary>One reference is checked with a direct entry read, not a search: on 2026-12-06 Laserfiche failed every
+    /// search (task status Failed, no errors) after seven searches in two minutes, while entry reads kept working, and
+    /// clicking a reference number showed «أرجع Laserfiche خطأ أثناء قراءة البيانات الحية». Null when the account cannot
+    /// see the entry.</summary>
+    internal static async Task<LFEntry?> SingleAsync(Func<int, CancellationToken, Task<LFEntry>> read, int id, CancellationToken ct)
+    {
+        try
+        {
+            var entry = await read(id, ct);
+            return entry.Id == id ? entry : null;
+        }
+        catch (LaserficheReports.Domain.Exceptions.LaserficheException error) when (error.StatusCode is 403 or 404)
+        {
+            return null;
+        }
+    }
+
     internal static async Task<bool> ValidateAsync(ILaserficheSearchService searches, int[] ids, CancellationToken ct) =>
         await AccessibleAsync(searches, ids, ct) is not null;
 
@@ -56,17 +73,22 @@ internal static class ReportLinks
     internal static void MapReportLinks(this WebApplication app)
     {
         app.MapPost("/api/reports/laserfiche-links", async (ReportLinkRequest request, IRepositoryContext repositories,
-            ISessionCredentialStore sessions, ILaserficheSearchService searches, ILaserficheRepositoryService repositoryService,
-            IConfiguration config, ILoggerFactory loggerFactory, CancellationToken ct) =>
+            ISessionCredentialStore sessions, ILaserficheSearchService searches, ILaserficheEntryService entries,
+            ILaserficheRepositoryService repositoryService, IConfiguration config, ILoggerFactory loggerFactory, CancellationToken ct) =>
         {
-            if (await sessions.TryGetAsync(ct) is null) return Results.Unauthorized();
+            if (await sessions.TryGetSignedInUserAsync(ct) is null) return Results.Unauthorized();
             var repository = await repositories.GetActiveRepositoryAsync(ct);
             if (!string.Equals(request.RepositoryId, repository.RepositoryId, StringComparison.OrdinalIgnoreCase))
                 return Results.Conflict(new { error = "افتح المستودع الخاص بالتقرير أولًا." });
             if (request.EntryIds is null || request.EntryIds.Length > 20000 || request.EntryIds.Any(id => id <= 0))
                 return Results.BadRequest(new { error = "قائمة وثائق التقرير غير صالحة." });
             var ids = request.EntryIds.Distinct().ToArray();
-            var accessible = await AccessibleAsync(searches, ids, ct);
+            IReadOnlyList<(int Id, bool Folder)>? accessible;
+            if (request.OpenSingle && ids.Length == 1)
+                accessible = await SingleAsync(entries.GetEntryAsync, ids[0], ct) is { } entry
+                    ? [(entry.Id, entry.EntryType == LFEntryType.Folder)] : null;
+            else
+                accessible = (await AccessibleAsync(searches, ids, ct))?.Select(i => (i.EntryId, i.EntryType == LFEntryType.Folder)).ToArray();
             if (accessible is null)
                 return Results.BadRequest(new { error = "أحد عناصر التقرير لم يعد متاحًا في المستودع الحالي." });
             var baseUrl = config["Laserfiche:WebClientBaseUrl"];
@@ -78,7 +100,7 @@ internal static class ReportLinks
             }
             if (string.IsNullOrWhiteSpace(baseUrl)) baseUrl = new Uri(repository.ServerUrl).GetLeftPart(UriPartial.Authority) + "/laserfiche";
             var urls = request.OpenSingle && accessible.Count == 1
-                ? new[] { EntryUrl(baseUrl, repository.RepositoryId, accessible[0].EntryId, accessible[0].EntryType == LFEntryType.Folder) }
+                ? new[] { EntryUrl(baseUrl, repository.RepositoryId, accessible[0].Id, accessible[0].Folder) }
                 : Build(baseUrl, repository.RepositoryId, ids);
             return Results.Ok(new { urls, documentCount = ids.Length });
         });
