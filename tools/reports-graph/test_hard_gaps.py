@@ -101,6 +101,44 @@ class BreakdownTests(unittest.TestCase):
         self.assertEqual(["template"], [group["field"] for group in result["groupFields"]])
         self.assertEqual([{"function": "count", "field": "entryId"}], result["metrics"])
 
+    def test_invented_template_filter_is_dropped(self):
+        # Live 2026-12-06: the retry planned template contains "templates" and every group was empty.
+        result = plan("كم عدد الوثائق حسب القالب؟", {"requiresFilter": True, "filters": {
+            "field": "template", "operator": "contains", "value": "templates"}}, countOnly=True, sortField="template")
+        self.assertEqual(("group", False), (result["operation"], result["requiresFilter"]))
+        self.assertIsNone(result.get("filters"))
+
+    def test_other_conditions_stay_beside_the_template_breakdown(self):
+        tag = {"tag": "تم القبول", "operator": "has_tag"}
+        result = plan("كم عدد الوثائق حسب القالب؟", {"requiresFilter": True, "filters": {"logic": "and", "conditions": [
+            {"field": "template", "operator": "contains", "value": "templates"}, tag]}}, countOnly=True)
+        self.assertEqual(tag, {k: v for k, v in result["filters"].items() if v is not None})
+
+    def test_count_greater_than_zero_on_a_missing_metric_is_dropped(self):
+        # Live 2026-12-06: first plan for «حسب القالب» was rejected for having metric 1 with one metric.
+        response = {"reports": [{"operation": "group", "title": "عدد الوثائق حسب القالب", "selection": {"requiresFilter": False},
+                                 "groupFields": [{"field": "template", "bucket": None}],
+                                 "metrics": [{"function": "count", "field": "entryId"}], "sortField": "template",
+                                 "sortDirection": "asc", "having": {"metric": 1, "operator": "greater_than", "value": 0}}]}
+        result = route("كم عدد الوثائق حسب القالب؟", response)["reports"]
+        self.assertEqual(1, len(result))
+        self.assertIsNone(result[0].get("having"))
+
+    def test_repeated_content_reports_become_one_breakdown(self):
+        # Live 2026-12-06: «كل شهر» came back as six text-content searches; content search needs Postgres.
+        reports = [{"operation": "search", "title": "عدد الوثائق المنشأة كل شهر", "selection": {"requiresFilter": False},
+                    "content": True, "contentMode": mode} for mode in ("summary", "search", "search")]
+        result = route("كم عدد الوثائق التي أنشئت في كل شهر؟", {"reports": reports})["reports"]
+        self.assertEqual(1, len(result))
+        self.assertEqual(("group", False), (result[0]["operation"], result[0]["content"]))
+        self.assertEqual([{"field": "created", "bucket": "month"}], result[0]["groupFields"])
+
+    def test_reports_on_different_scopes_are_left_alone(self):
+        reports = [{"operation": "search", "title": "قرارات", "selection": {"requiresFilter": True, "template": "القرار"}},
+                   {"operation": "search", "title": "الكل", "selection": {"requiresFilter": False}}]
+        result = route("كم عدد الوثائق التي أنشئت في كل شهر؟", {"reports": reports})["reports"]
+        self.assertNotIn("group", [r["operation"] for r in result])
+
 
 class ExtraConditionTests(unittest.TestCase):
     def test_tags_the_question_never_writes_are_dropped(self):

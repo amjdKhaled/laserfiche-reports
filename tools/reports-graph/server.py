@@ -713,6 +713,20 @@ def without_duplicate_reports(request):
     return request
 
 
+def drop_noop_having(request):
+    """«count > 0» on a metric the plan lacks keeps every group, since a group has at least one document. qwen3:8b added
+    it to «كم عدد الوثائق حسب القالب؟» (2026-12-06); the rejection's retry then planned a wrong filter. Any other
+    dangling condition still fails validation."""
+    for report in request.reports:
+        having = report.having
+        if (having is not None and having.metric >= max(len(report.metrics), 1) and
+                all(m.function == "count" for m in report.metrics) and
+                (having.operator, having.value) in (("greater_than", 0), ("greater_or_equal", 1))):
+            report.having = None
+            print("Stage=NOOP_HAVING_DROPPED RequestId=" + REQUEST_ID.get(), flush=True)
+    return request
+
+
 _FIELDS_WORDS = re.compile(r"(?<!\w)[وفبل]{0,2}(?:ال)?(?:حقول|fields|metadata)(?!\w)")
 _TEMPLATES_WORDS = re.compile(r"(?<!\w)[وفبل]{0,2}(?:ال)?(?:قوالب|تمبلتس|تمبلتات|templates)(?!\w)")
 _DOCUMENT_WORDS = re.compile(r"(?<!\w)[وفبل]{0,2}(?:ال)?(?:وثيقه|وثائق|وثايق|مستند|مستندات|ملف|ملفات|documents?|files?|entries)(?!\w)")
@@ -763,17 +777,32 @@ def ground_breakdowns(request, question, catalog):
     """A count question asking for one count per template or period («كم عدد الوثائق حسب القالب»، «في كل شهر») that
     the model planned as one total or a list becomes a group (see breakdown_grounding.py)."""
     dimensions = breakdown_dimensions(question, catalog)
-    if not dimensions or len(request.reports) != 1:
+    if not dimensions or not request.reports:
         return request
     report = request.reports[0]
-    if report.operation not in ("search", "content") or report.groupFields or report.name or report.entryIds:
+    if any(r.operation not in ("search", "content") or r.groupFields or r.name or r.entryIds for r in request.reports):
+        return request
+    # «كم عدد الوثائق التي أنشئت في كل شهر؟» came back as six text-content searches of the whole repository
+    # (2026-12-06): reports differing only in their output are one scope, planned once per guessed output.
+    if len({_breakdown_scope(r) for r in request.reports}) != 1:
         return request
     changed = report.model_dump(by_alias=True, exclude_none=True)
     changed.update(operation="group", resultType="statistics", countOnly=False, content=False, groupFields=dimensions,
                    metrics=[{"function": "count", "field": "entryId"}], sortField=dimensions[0]["field"])
-    changed.pop("sort", None)
+    for key in ("sort", "contentMode", "having", "rollup", "aggregateSort"):
+        changed.pop(key, None)
     if dimensions[0]["field"] == "template":
+        # The question names no template (breakdown_dimensions checks), so a template condition is invented:
+        # «حسب القالب» was planned as template contains "templates" and every group came back empty (2026-12-06).
         changed.pop("template", None)
+        if changed.get("field") == "template":
+            changed.pop("field", None)
+            changed.pop("value", None)
+        filters = _without_field(changed.get("filters"), "template")
+        if filters is None:
+            changed.pop("filters", None)
+        else:
+            changed["filters"] = filters
         if not any(changed.get(key) for key in ("filters", "field", "folderId", "folderName", "name", "from")):
             changed["requiresFilter"] = False
     try:
@@ -781,9 +810,28 @@ def ground_breakdowns(request, question, catalog):
     except ValueError:
         return request
     print("Stage=BREAKDOWN_GROUNDED RequestId=" + REQUEST_ID.get() + " Planned=" + report.operation +
-          " GroupFields=" + json.dumps(dimensions, ensure_ascii=False), flush=True)
-    request.reports[0] = grouped
+          " Reports=" + str(len(request.reports)) + " GroupFields=" + json.dumps(dimensions, ensure_ascii=False), flush=True)
+    request.reports = [grouped]
     return request
+
+
+def _breakdown_scope(report):
+    """The documents a planned report reads, without how it shows them."""
+    return json.dumps(report.model_dump(by_alias=True, exclude_none=True, include={
+        "requiresFilter", "field", "value", "template", "folderId", "folderName", "includeSubfolders", "from_", "to",
+        "filters", "entryType"}), ensure_ascii=False, sort_keys=True, default=str)
+
+
+def _without_field(node, field):
+    """The filter tree without its conditions on field; None when nothing is left."""
+    if not node:
+        return None
+    if node.get("conditions") is None:
+        return None if node.get("field") == field else node
+    kept = [child for child in (_without_field(c, field) for c in node["conditions"]) if child is not None]
+    if not kept:
+        return None
+    return kept[0] if len(kept) == 1 else {**node, "conditions": kept}
 
 
 def ground_value_scopes(request, question, catalog, option=None):
@@ -1737,7 +1785,7 @@ If clarificationContext.selectedOption exists, it is the exact displayed option 
                     context_mode = "current"
                 model_payload["contextMode"] = context_mode
             request = canonicalize_property_names(planner_request(content, model_payload["question"]), payload["catalog"])
-            request = without_duplicate_reports(drop_invented_ids(request, payload["question"], payload.get("history")))
+            request = drop_noop_having(without_duplicate_reports(drop_invented_ids(request, payload["question"], payload.get("history"))))
             request = ground_calendar_periods(request, grounding_question, payload.get("today"), payload["catalog"])
             request = ground_folder_scopes(request, model_payload["question"], payload["catalog"])
             request = ground_catalog_scopes(request, model_payload["question"], payload["catalog"])
