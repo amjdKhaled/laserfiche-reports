@@ -289,6 +289,10 @@ app.Use(async (context, next) =>
             await context.Response.WriteAsJsonAsync(new { error = "entry_verification", message = decision.Message });
             return;
         }
+        // Without this line a failed reference click (502 on 2026-12-06) left no reason in the web log.
+        context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("LaserficheRead").LogWarning(error,
+            "Laserfiche read failed Path={Path} Status={Status} Code={Code} RequestId={RequestId}",
+            context.Request.Path, error.StatusCode, error.LFErrorCode, context.TraceIdentifier);
         context.Response.StatusCode = error.StatusCode is 401 or 403 or 404 ? error.StatusCode : 502;
         await context.Response.WriteAsJsonAsync(new { error = RepositoryReadError.Message(error), upstreamStatus = error.StatusCode, requestId = context.TraceIdentifier });
     }
