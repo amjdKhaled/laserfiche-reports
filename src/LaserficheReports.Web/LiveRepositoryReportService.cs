@@ -12,7 +12,8 @@ namespace LaserficheReports.Web;
 internal sealed class LiveRepositoryReportService(ILaserficheEntryService entries,
     ILaserficheSearchService searches, ILaserficheFieldDefinitionService fields,
     ILaserficheTemplateService templates, ILogger<LiveRepositoryReportService> logger, ILaserficheTagDefinitionService? tagDefinitions = null, AuditTrailSource? auditTrail = null, RecycleBinSource? recycleBin = null,
-    ILaserfichePermissionVerifier? permissions = null)
+    ILaserfichePermissionVerifier? permissions = null, Microsoft.Extensions.Caching.Memory.IMemoryCache? cache = null,
+    IRepositoryContext? repositories = null, ISessionCredentialStore? sessions = null, IConfiguration? configuration = null)
 {
     private async Task<T> TargetedReadAsync<T>(int id, string kind, Func<Task<T>> read, CancellationToken ct)
     {
@@ -38,10 +39,14 @@ internal sealed class LiveRepositoryReportService(ILaserficheEntryService entrie
         var number = bold ? $"**{count}**" : count.ToString(CultureInfo.InvariantCulture);
         return count switch { 1 => one, 2 => two, _ => number + " " + (tail is >= 3 and <= 10 ? few : tail >= 11 ? accusative : many) };
     }
+    // A field or template name may end in «*», the repository's mark for a required field («نوع الوثيقة*»،
+    // «تاريخ المعاملة - م*»): inside [ ] it is part of the name. A value never carries one: it would be a wildcard.
+    private static readonly char[] NameUnsafe = ['"', '{', '}', '[', ']', '?'];
+    private static readonly char[] ValueUnsafe = ['"', '{', '}', '[', ']', '*', '?'];
     internal static string Term(string value, bool field = false)
     {
         if (string.IsNullOrWhiteSpace(value) || value.Length > 200 ||
-            value.Any(char.IsControl) || value.IndexOfAny(['"', '{', '}', '[', ']', '*', '?']) >= 0 ||
+            value.Any(char.IsControl) || value.IndexOfAny(field ? NameUnsafe : ValueUnsafe) >= 0 ||
             (field && value.Contains('\\')))
             throw new ArgumentException("اسم الحقل أو القالب أو قيمة البحث غير صالحة. استخدم الاسم والقيمة كما تظهر في Laserfiche.");
         return value.Replace("\\", "\\\\", StringComparison.Ordinal);
@@ -549,13 +554,31 @@ internal sealed class LiveRepositoryReportService(ILaserficheEntryService entrie
         {
             logger.LogWarning("Stage=FIELD_SAMPLE Status=unavailable ErrorType={ErrorType}", error.GetType().Name);
         }
+        // Values documents actually carry (owner decision N9, 2026-12-20): dynamic fields and old list entries.
+        var used = new UsedFieldValues.Result(new Dictionary<string, string[]>(), "unavailable");
+        try
+        {
+            var usedNames = UsedFieldValues.FieldNames(definitions.Values,
+                configuration?.GetSection("Reports:ValueFields").Get<string[]>() ?? []);
+            string? usedKey = null;
+            if (repositories != null && sessions != null && await sessions.TryGetSignedInUserAsync(ct) is { } signedIn)
+                usedKey = (await repositories.GetActiveRepositoryAsync(ct)).RepositoryId + ":" + signedIn.ToLowerInvariant();
+            used = await UsedFieldValues.ReadAsync(searches, usedNames, cache, usedKey, ct);
+        }
+        catch (Exception error) when (!ct.IsCancellationRequested && error is
+            LaserficheReports.Domain.Exceptions.LaserficheException or HttpRequestException or OperationCanceledException or ArgumentException)
+        {
+            logger.LogWarning("Stage=USED_VALUES Status=unavailable ErrorType={ErrorType}", error.GetType().Name);
+        }
         var auditCatalog = auditTrail == null ? (object)new { status = "disabled" } : await auditTrail.CatalogAsync(ct);
         var recycleCatalog = recycleBin == null ? (object)new { status = "unavailable", reason = "قارئ السلة غير مهيأ." } : await recycleBin.CatalogAsync(ct);
         return new { recycleBin = recycleCatalog, auditTrail = auditCatalog, tool = "GetRepositorySchema", fields = definitions.Values
                 .GroupBy(f => (f.Name, f.FieldType, f.IsMultiValue, f.IsRequired, f.Description)).Select(g => g.First())
                 // List choices let the planner tie «تحت الإجراء» to the fields that offer it (2026-10-29).
                 .Select(f => new { f.Name, f.FieldType, f.IsMultiValue, f.IsRequired, description = string.IsNullOrWhiteSpace(f.Description) ? null : f.Description[..Math.Min(f.Description.Length, 160)],
-                    listValues = f.ListValues.Count == 0 ? null : f.ListValues.Where(v => !string.IsNullOrWhiteSpace(v)).Take(100).Select(v => v[..Math.Min(80, v.Length)]).ToArray() }).ToArray(),
+                    listValues = f.ListValues.Count == 0 ? null : f.ListValues.Where(v => !string.IsNullOrWhiteSpace(v)).Take(100).Select(v => v[..Math.Min(80, v.Length)]).ToArray(),
+                    usedValues = used.Values.TryGetValue(f.Name, out var usedValues) && usedValues.Length > 0 ? usedValues : null }).ToArray(),
+            usedValueStatus = used.Status,
             capabilities = new { deletedEntries = "current_recycle_bin_via_recycleBin_status_permanent_deletion_history_via_auditTrail", volumeIntegrity = "requires_native_volume_verification_report",
                 availability = "explicit_entry_ids_only_current_user_rights_404_does_not_prove_deletion" },
             fieldSamples = samples, sampleStatus, tags = currentTags.Select(t => new { t.Name, t.Description }).ToArray(), tagStatus,
