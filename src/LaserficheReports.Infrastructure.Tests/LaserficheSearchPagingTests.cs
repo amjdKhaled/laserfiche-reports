@@ -24,6 +24,102 @@ public sealed class LaserficheSearchPagingTests
         Assert.Contains("9010", error.Message);
     }
 
+    [Fact]
+    public async Task ASimpleSearchThatSaysItIsCompleteIsTheAnswerAndOpensNoSearch()
+    {
+        var http = new Responses
+        {
+            SimpleStatus = HttpStatusCode.OK,
+            SimpleBody = "{\"@odata.count\":3,\"value\":[{\"id\":7},{\"id\":8},{\"id\":9}]}"
+        };
+        var page = await Create(http).QueryAsync("trusted", 2, 1, "name asc", projectedFields: new[] { "نوع الوثيقة*" });
+        Assert.Equal(new[] { 8 }, page.Items.Select(i => i.EntryId));
+        Assert.Equal(3, page.TotalCount);
+        Assert.True(page.IsTotalCountExact);
+        Assert.True(page.HasNextPage);
+        Assert.Equal(0, http.Posts);
+        Assert.Empty(http.Closed);
+        Assert.Contains("$count=true", http.SimpleUrls[0]);
+        Assert.Contains("$orderby=name%20asc", http.SimpleUrls[0]);
+        Assert.Contains("fields=" + Uri.EscapeDataString("نوع الوثيقة*"), http.SimpleUrls[0]);
+        Assert.Equal("trusted", JsonDocument.Parse(http.SimpleCommand!).RootElement.GetProperty("searchCommand").GetString());
+    }
+
+    [Fact]
+    public async Task NoContentFromTheSimpleSearchIsAnExactZero()
+    {
+        var http = new Responses { SimpleStatus = HttpStatusCode.NoContent, SimpleBody = "" };
+        var page = await Create(http).QueryAsync("trusted", 1, 20, readAll: true);
+        Assert.Empty(page.Items);
+        Assert.Equal(0, page.TotalCount);
+        Assert.True(page.IsTotalCountExact);
+        Assert.Equal(0, http.Posts);
+    }
+
+    [Fact]
+    public async Task ACutSimpleSearchRunsTheFullSearchAndClosesItAfterReadingTheRows()
+    {
+        // 2026-12-20: all documents answered 206 with 100 rows and @odata.count 100 while 457 matched.
+        var cut = string.Join(",", Enumerable.Range(1, 100).Select(id => $"{{\"id\":{id}}}"));
+        var all = string.Join(",", Enumerable.Range(1, 457).Select(id => $"{{\"id\":{id}}}"));
+        var http = new Responses("{\"taskId\":\"task-1\",\"status\":\"Completed\"}", $"{{\"value\":[{all}]}}")
+        {
+            SimpleStatus = HttpStatusCode.PartialContent,
+            SimpleBody = $"{{\"@odata.count\":100,\"value\":[{cut}]}}"
+        };
+        var page = await Create(http).QueryAsync("trusted", 1, 20, readAll: true);
+        Assert.Equal(457, page.TotalCount);
+        Assert.True(page.IsTotalCountExact);
+        Assert.Equal(new[] { "simple", "search", "results", "close" }, http.Order);
+        Assert.EndsWith("/Tasks?taskIds=task-1", http.Closed.Single());
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    [InlineData(HttpStatusCode.BadRequest)]
+    public async Task ASimpleSearchErrorFallsBackToTheFullSearch(HttpStatusCode status)
+    {
+        var http = new Responses("{\"taskId\":\"task\",\"status\":\"Completed\"}", "{\"value\":[{\"id\":1}]}")
+        { SimpleStatus = status, SimpleBody = "{\"title\":\"error\"}" };
+        var page = await Create(http).QueryAsync("trusted", 1, 20);
+        Assert.Equal(1, page.TotalCount);
+        Assert.Equal(1, http.Posts);
+        Assert.Single(http.Closed);
+    }
+
+    [Fact]
+    public async Task AHundredRowsAreNotTrustedAsCompleteEvenWithOk()
+    {
+        var hundred = string.Join(",", Enumerable.Range(1, 100).Select(id => $"{{\"id\":{id}}}"));
+        var all = string.Join(",", Enumerable.Range(1, 130).Select(id => $"{{\"id\":{id}}}"));
+        var http = new Responses("{\"taskId\":\"task\",\"status\":\"Completed\"}", $"{{\"value\":[{all}]}}")
+        { SimpleStatus = HttpStatusCode.OK, SimpleBody = $"{{\"value\":[{hundred}]}}" };
+        var page = await Create(http).QueryAsync("trusted", 1, 20, readAll: true);
+        Assert.Equal(130, page.TotalCount);
+        Assert.Equal(1, http.Posts);
+    }
+
+    [Fact]
+    public async Task AFailedSearchIsStillClosed()
+    {
+        var http = new Responses("{\"taskId\":\"task\"}",
+            "{\"value\":[{\"id\":\"task\",\"status\":\"Failed\",\"errors\":[{\"title\":\"too many\",\"errorCode\":9035}]}]}");
+        await Assert.ThrowsAsync<LaserficheReports.Domain.Exceptions.LaserficheException>(
+            () => Create(http).QueryAsync("trusted", 1, 20));
+        Assert.EndsWith("/Tasks?taskIds=task", http.Closed.Single());
+    }
+
+    [Fact]
+    public async Task AFailedCloseDoesNotLoseTheAnswer()
+    {
+        var http = new Responses("{\"taskId\":\"task\",\"status\":\"Completed\"}", "{\"value\":[{\"id\":1},{\"id\":2}]}")
+        { CloseStatus = HttpStatusCode.InternalServerError };
+        var page = await Create(http).QueryAsync("trusted", 1, 20);
+        Assert.Equal(2, page.TotalCount);
+        Assert.Single(http.Closed);
+    }
+
     [Theory]
     [InlineData("{}")]
     [InlineData("{\"value\":null}")]
@@ -204,6 +300,10 @@ public sealed class LaserficheSearchPagingTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             string body;
+            if (request.RequestUri!.AbsolutePath.EndsWith("/SimpleSearches", StringComparison.Ordinal))
+                return new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = new StringContent("{\"value\":[]}") };
+            if (request.Method == HttpMethod.Delete)
+                return new HttpResponseMessage(HttpStatusCode.Accepted);
             if (request.Method == HttpMethod.Post)
             {
                 lock (sync) { Searches++; MostAtOnce = Math.Max(MostAtOnce, ++running); }
@@ -240,10 +340,33 @@ public sealed class LaserficheSearchPagingTests
         public List<string> Prefers { get; } = [];
         public string? Body { get; private set; }
         public int Posts { get; private set; }
+        // The simple search answers "cut at 100" unless a test says otherwise, so the task-based path runs.
+        public HttpStatusCode SimpleStatus { get; init; } = HttpStatusCode.PartialContent;
+        public string SimpleBody { get; init; } = "{\"value\":[]}";
+        public HttpStatusCode CloseStatus { get; init; } = HttpStatusCode.Accepted;
+        public List<string> SimpleUrls { get; } = [];
+        public string? SimpleCommand { get; private set; }
+        public List<string> Closed { get; } = [];
+        public List<string> Order { get; } = [];
         private readonly Queue<string> remaining = new(bodies);
         public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/SimpleSearches", StringComparison.Ordinal))
+            {
+                Order.Add("simple");
+                SimpleUrls.Add(request.RequestUri.AbsoluteUri);
+                SimpleCommand = await request.Content!.ReadAsStringAsync(ct);
+                return new HttpResponseMessage(SimpleStatus) { Content = new StringContent(SimpleBody) };
+            }
+            if (request.Method == HttpMethod.Delete)
+            {
+                Order.Add("close");
+                Closed.Add(request.RequestUri.ToString());
+                return new HttpResponseMessage(CloseStatus) { Content = new StringContent("") };
+            }
+            Order.Add(request.Method == HttpMethod.Post ? "search" : path.EndsWith("/Results", StringComparison.Ordinal) ? "results" : "status");
             Urls.Add(request.RequestUri!.ToString());
             if (request.Headers.TryGetValues("Prefer", out var prefer)) Prefers.AddRange(prefer);
             if (request.Method == HttpMethod.Post) { Posts++; Body = await request.Content!.ReadAsStringAsync(ct); }
