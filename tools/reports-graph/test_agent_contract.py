@@ -5,6 +5,19 @@ from evaluate_planner import includes
 from server import plan_reports, ReportRequest, validate_plan_schema, build_graph
 from test_graph import FakeModel
 
+
+# These cases cover the document-content contract, which stays available behind
+# REPORTS_DOCUMENT_CONTENT=on (off by default since 2026-12-20, see server.document_content_enabled).
+_CONTENT_ON = __import__("unittest.mock", fromlist=["patch"]).patch.dict(__import__("os").environ, {"REPORTS_DOCUMENT_CONTENT": "on"})
+
+
+def setUpModule():
+    _CONTENT_ON.start()
+
+
+def tearDownModule():
+    _CONTENT_ON.stop()
+
 class AgentContractTests(unittest.TestCase):
     def test_real_http_transport_enforces_nonstreaming_planner_deadline(self):
         import threading

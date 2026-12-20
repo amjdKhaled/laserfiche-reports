@@ -6,6 +6,19 @@ from server import (planner_request, direct_planner_schema, planner_schema_for_c
                     QuestionIntent, plan_reports, validate_plan_schema, validate_clarification_text)
 from test_graph import FakeModel
 
+
+# These cases cover the document-content contract, which stays available behind
+# REPORTS_DOCUMENT_CONTENT=on (off by default since 2026-12-20, see server.document_content_enabled).
+_CONTENT_ON = __import__("unittest.mock", fromlist=["patch"]).patch.dict(__import__("os").environ, {"REPORTS_DOCUMENT_CONTENT": "on"})
+
+
+def setUpModule():
+    _CONTENT_ON.start()
+
+
+def tearDownModule():
+    _CONTENT_ON.stop()
+
 class RecycleBinTests(unittest.TestCase):
     catalog = {'fields': [], 'templates': [], 'recycleBin': {'status': 'available', 'scope': 'current_user_visible'}}
     def raw(self, count=False):

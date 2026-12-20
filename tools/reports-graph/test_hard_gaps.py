@@ -1,6 +1,7 @@
 """The gaps the 2026-12-05 hard-question run of qwen3:8b showed, each fixed without the model."""
 import json
 import unittest
+from unittest import mock
 
 from breakdown_grounding import breakdown_dimensions, count_only_question
 from calendar_grounding import (add_missing_period, fixed_named_period, relative_period, retarget_date_field,
@@ -29,7 +30,10 @@ def clean(node):
 def route(question, reply, history=None):
     model = FakeModel([json.dumps(reply, ensure_ascii=False)])
     payload = {"question": question, "catalog": CATALOG, "today": "2026-10-29", **({"history": history} if history else {})}
-    return plan_reports(model, payload)
+    # These cases check how a model's plan is grounded, so ready-report questions skip their fixed plan here
+    # (test_ready_reports covers the fixed plans).
+    with mock.patch("server.ready_report_plan", return_value=None):
+        return plan_reports(model, payload)
 
 
 def plan(question, selection, history=None, **report):

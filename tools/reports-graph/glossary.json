@@ -1,17 +1,247 @@
 {
-  "description": "Business words of the repository owner that are no field value. Each term adds its condition when the question uses one of its words (Arabic spelling is normalized; a negated word is left to the planner). A term whose field the repository lacks is ignored. Optional periodField: the date field a period in the question («الأسبوع الماضي») applies to when the question names neither creation nor modification; periodTitle is then added to the report title.",
+  "description": "Business words of the repository owner that are no field value. Each term adds its condition when the question uses one of its words (Arabic spelling is normalized; a negated word is left to the planner). A term whose field the repository lacks is ignored. Optional periodField: the date field a period in the question («الأسبوع الماضي») applies to when the question names neither creation nor modification; periodTitle is then added to the report title. condition may also be a group {logic: or, conditions: [...]} of fields, templates ({field: template}) and tags ({tag, operator: has_tag}); parts this repository lacks are dropped. Optional notAfter: words that, right before the term's word, make it a field reference («حسب السرية») instead of a condition. A term wins over a List choice it spells out.",
   "terms": [
     {
-      "words": ["مؤرشفة", "مؤرشف", "مؤرشفين", "مؤرشفات", "اتأرشفت", "اتأرشف", "اتأرشفوا", "تمت أرشفتها", "تم أرشفتها", "أُرشفت", "archived"],
-      "condition": {"field": "هل تريد ارشفة الوثيقة؟", "operator": "equals", "value": "نعم"},
+      "words": [
+        "مؤرشفة",
+        "مؤرشف",
+        "مؤرشفين",
+        "مؤرشفات",
+        "اتأرشفت",
+        "اتأرشف",
+        "اتأرشفوا",
+        "تمت أرشفتها",
+        "تم أرشفتها",
+        "أرشفتها",
+        "أرشفتهم",
+        "أرشفته",
+        "أُرشفت",
+        "archived"
+      ],
+      "condition": {
+        "field": "هل تريد ارشفة الوثيقة؟",
+        "operator": "equals",
+        "value": "نعم"
+      },
       "periodField": "modified",
       "periodTitle": "(حسب تاريخ آخر تعديل)",
       "note": "قرار صاحب المستودع 2026-10-29: الوثيقة مؤرشفة عندما يكون «هل تريد ارشفة الوثيقة؟» = «نعم» (كلها في \\المركز الوطني للوثائق و المحفوظات\\مركز الوثائق والمحفوظات). 2026-12-05: لا يوجد حقل «تاريخ الأرشفة»، فـ«اتأرشفت الأسبوع الماضي» تُحسب بتاريخ آخر تعديل، إلا لو السؤال ذكر الإنشاء أو التعديل."
     },
     {
-      "words": ["القرارات", "قرارات", "decisions"],
-      "condition": {"field": "template", "operator": "equals", "value": "القرار"},
+      "words": [
+        "القرارات",
+        "قرارات",
+        "decisions"
+      ],
+      "condition": {
+        "field": "template",
+        "operator": "equals",
+        "value": "القرار"
+      },
       "note": "«القرارات» = وثائق قالب «القرار» (2026-10-29: «القرارات المؤرشفة» رجعت مرة من غير القالب). الشرط على القالب يُتجاهل لو القالب مش في المستودع."
+    },
+    {
+      "words": [
+        "سري",
+        "سرية",
+        "السرية",
+        "السري",
+        "وثيقة سرية",
+        "وثائق سرية",
+        "confidential",
+        "secret"
+      ],
+      "condition": {
+        "logic": "or",
+        "conditions": [
+          {
+            "field": "السرية",
+            "operator": "equals",
+            "value": "سري"
+          },
+          {
+            "field": "مدى سرية الوثيقة",
+            "operator": "equals",
+            "value": "وثيقة سرية"
+          }
+        ]
+      },
+      "notAfter": [
+        "حسب",
+        "بحسب",
+        "درجة",
+        "درجه",
+        "مستوى",
+        "مستوي",
+        "حقل",
+        "نوع",
+        "مدى",
+        "حقول",
+        "قيم",
+        "قيمة",
+        "قيمه"
+      ],
+      "note": "قرار صاحب المستودع 2026-12-20: «السرية» = الحقلين مع بعض. «سري للغاية» قيمة في «السرية» بس، وبيلقطها مطابقة القيم لأنها أطول."
+    },
+    {
+      "words": [
+        "فاتورة",
+        "فواتير",
+        "الفواتير",
+        "فاتورة ضريبية",
+        "فواتير ضريبية",
+        "invoice",
+        "invoices"
+      ],
+      "condition": {
+        "logic": "or",
+        "conditions": [
+          {
+            "field": "template",
+            "operator": "equals",
+            "value": "فاتورة _ isb"
+          },
+          {
+            "field": "template",
+            "operator": "equals",
+            "value": "فاتورة _ isb (2)"
+          }
+        ]
+      },
+      "note": "قرار صاحب المستودع 2026-12-20: القالبين نفس الشكل، وقليلين الاستخدام."
+    },
+    {
+      "words": [
+        "إجازة",
+        "اجازة",
+        "إجازات",
+        "اجازات",
+        "طلب إجازة",
+        "طلب اجازة",
+        "طلبات إجازة",
+        "طلبات الإجازة",
+        "leave request",
+        "leave requests"
+      ],
+      "condition": {
+        "field": "template",
+        "operator": "equals",
+        "value": "طلبات الإجازة"
+      },
+      "note": "قرار صاحب المستودع 2026-12-20: «طلبات الإجازة» هو المستخدم، و«طلب اجازة» مش مستخدم."
+    },
+    {
+      "words": [
+        "مودعة",
+        "مودع",
+        "المودعة",
+        "اتودعت",
+        "اتودع",
+        "اتودعوا",
+        "أودعت",
+        "تم إيداعها",
+        "تم ايداعها",
+        "تم إيداعه",
+        "تم ايداعه",
+        "deposited"
+      ],
+      "condition": {
+        "field": "حالة الوثيقة",
+        "operator": "equals",
+        "value": "تم الايداع (المركز الوطني)"
+      },
+      "periodField": "created",
+      "periodTitle": "(حسب تاريخ الإنشاء)",
+      "note": "قرار صاحب المستودع 2026-12-20: «اتودعت في المركز الوطني السنة دي» = الحالة «تم الايداع» + تاريخ الإنشاء من أول السنة لحد النهارده، لأنه مفيش حقل «تاريخ الإيداع»."
+    },
+    {
+      "words": [
+        "مدققة",
+        "مدقق",
+        "المدققة",
+        "اتدققت",
+        "اتدقق",
+        "تم تدقيقها",
+        "تم تدقيقه",
+        "تم التدقيق عليها",
+        "audited"
+      ],
+      "condition": {
+        "logic": "or",
+        "conditions": [
+          {
+            "tag": "تم التدقيق",
+            "operator": "has_tag"
+          },
+          {
+            "field": "إجراء تدقيق الوثيقة",
+            "operator": "equals",
+            "value": "تم اجراء التدقيق"
+          }
+        ]
+      },
+      "note": "قرار صاحب المستودع 2026-12-20: الوسم أو الحقل. سير العمل بيحط الوسم (12 وثيقة) ومش بيحدّث الحقل، اللي بيفضل على القيمة الافتراضية «تحت الاجراء»."
+    },
+    {
+      "words": [
+        "ممسوحة ضوئيا",
+        "ممسوحة ضوئياً",
+        "ممسوح ضوئيا",
+        "مسح ضوئي",
+        "المسح الضوئي",
+        "تم مسحها ضوئيا",
+        "اتمسحت ضوئي",
+        "اتمسحت ضوئيا",
+        "scanned"
+      ],
+      "condition": {
+        "logic": "or",
+        "conditions": [
+          {
+            "tag": "تم المسح الضوئي",
+            "operator": "has_tag"
+          },
+          {
+            "field": "إجراء مسح الوثيقة",
+            "operator": "equals",
+            "value": "تم مسح الوثيقة"
+          }
+        ]
+      },
+      "note": "قرار صاحب المستودع 2026-12-20: الوسم أو الحقل. «ممسوحة» من غير «ضوئي» ممكن تعني محذوفة بالعامية، فمش ضمن الكلمات."
+    },
+    {
+      "words": [
+        "مفهرسة",
+        "مفهرس",
+        "المفهرسة",
+        "اتفهرست",
+        "اتفهرس",
+        "تم فهرستها",
+        "تم فهرسته",
+        "indexed"
+      ],
+      "condition": {
+        "field": "إ جراء فهرسة الوثيقة",
+        "operator": "equals",
+        "value": "تم فهرسة الوثيقة"
+      },
+      "note": "قرار صاحب المستودع 2026-12-20: الحقل (مفيش وسم للفهرسة)."
+    },
+    {
+      "words": [
+        "تحت الإجراء",
+        "تحت الاجراء",
+        "قيد الإجراء",
+        "قيد الاجراء",
+        "in progress"
+      ],
+      "condition": {
+        "field": "هل تريد ارشفة الوثيقة؟",
+        "operator": "equals",
+        "value": "تحت الإجراء"
+      },
+      "note": "قرار صاحب المستودع 2026-12-20: «تحت الإجراء» = حقل الأرشفة بس. حقول الفهرسة والمسح والتدقيق قيمتها الافتراضية «تحت الاجراء» على كل وثائق القالب (40)، فمتدخلش. لو السؤال سمّى حقل تاني («إجراء مسح الوثيقة تحت الاجراء»)، الحقل ده هو اللي يتطبق."
     }
   ]
 }

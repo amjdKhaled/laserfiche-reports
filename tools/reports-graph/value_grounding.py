@@ -37,10 +37,13 @@ def _pattern(phrase):
 
 
 def _choices(catalog):
-    """{normalized choice: [(field, choice as stored)]}; a bilingual «تحت الإجراء / In Progress» also answers to each part."""
+    """{normalized choice: [(field, choice as stored)]}; a bilingual «تحت الإجراء / In Progress» also answers to each part.
+
+    usedValues are the values documents actually carry (the site reads them, 2026-12-20): a workflow fills
+    «التصنيف الرئيسي للوثيقة*» with «وثائق الإسكان» from Dynamic Fields while the template list holds test values."""
     found = {}
     for field in catalog.get("fields") or []:
-        for value in field.get("listValues") or []:
+        for value in list(dict.fromkeys((field.get("usedValues") or []) + (field.get("listValues") or []))):
             parts = [value] + ([part.strip() for part in value.split("/")] if "/" in value else [])
             for part in parts:
                 key = _key(part)
@@ -114,7 +117,8 @@ def _quoted_field_value(question, catalog):
         return None
     quoted = quotes[0].group(1).strip()
     words = _content_words(text[:quotes[0].start()] + " " + text[quotes[0].end():])
-    pairs = [(field["name"], value) for field in catalog.get("fields") or [] for value in field.get("listValues") or []
+    pairs = [(field["name"], value) for field in catalog.get("fields") or []
+             for value in dict.fromkeys((field.get("listValues") or []) + (field.get("usedValues") or []))
              if _key(value) == quoted and _content_words(field["name"]) & words]
     if len({field for field, _ in pairs}) != 1:
         return None
@@ -132,22 +136,82 @@ def _load_glossary():
 GLOSSARY = _load_glossary()
 
 
+def applicable_condition(condition, catalog):
+    """The term's condition kept to the fields, templates and tags this repository has, or None.
+
+    A condition is a leaf ({field, operator, value}, {field: "template", ...} or {tag, operator: has_tag}) or a group
+    {logic, conditions}: «مدققة» is tag «تم التدقيق» OR field «إجراء تدقيق الوثيقة» = «تم اجراء التدقيق» (2026-12-20)."""
+    if not isinstance(condition, dict):
+        return None
+    if condition.get("conditions") is not None:
+        kept = [child for child in (applicable_condition(c, catalog) for c in condition["conditions"]) if child]
+        return None if not kept else kept[0] if len(kept) == 1 else {**condition, "conditions": kept}
+    if condition.get("tag") is not None:
+        return condition if condition["tag"] in {t.get("name") for t in catalog.get("tags") or []} else None
+    if condition.get("field") == "template":
+        return condition if condition.get("value") in set(catalog.get("templates") or []) else None
+    return condition if condition.get("field") in {f["name"] for f in catalog.get("fields") or []} else None
+
+
+def condition_leaves(condition):
+    if condition.get("conditions") is not None:
+        for child in condition["conditions"]:
+            yield from condition_leaves(child)
+    else:
+        yield condition
+
+
+def describe_condition(condition):
+    """A term's condition in words for the plan reviewer: «وسم «تم التدقيق» أو إجراء تدقيق الوثيقة equals «…»»."""
+    if condition.get("conditions") is not None:
+        joiner = " أو " if condition.get("logic") == "or" else " و "
+        return "(" + joiner.join(describe_condition(c) for c in condition["conditions"]) + ")"
+    if condition.get("tag") is not None:
+        return ("بدون " if condition.get("operator") == "not_tag" else "") + "وسم «" + condition["tag"] + "»"
+    if condition.get("field") == "template":
+        return "قالب «" + str(condition.get("value", "")) + "»"
+    return f"{condition['field']} {condition['operator']} «{condition.get('value', '')}»"
+
+
+def _field_named_for(word, text, catalog, own):
+    """Whether the question names another field that offers the word as a choice: «إجراء مسح الوثيقة تحت الاجراء»
+    asks about that field, not about the owner's meaning of «تحت الإجراء»."""
+    for field in catalog.get("fields") or []:
+        if field["name"] in own or len(_key(field["name"]).replace(" ", "")) < 5 or _key(field["name"]) not in text:
+            continue
+        if any(_overlaps(word, value) for value in (field.get("listValues") or []) + (field.get("usedValues") or [])):
+            return True
+    return False
+
+
 def glossary_conditions(question, catalog, glossary=None):
-    """[(condition, words, word as asked)] of the glossary terms the question uses, for fields and templates this
-    repository has: «مؤرشفة» is a field value, «القرارات» the documents of template «القرار»."""
+    """[(condition, words, word as asked)] of the glossary terms the question uses, for fields, templates and tags
+    this repository has: «مؤرشفة» is a field value, «القرارات» the documents of template «القرار».
+
+    A term is skipped when its word is negated (left to the planner), follows one of its notAfter words («حسب السرية»
+    groups by the field, it asks for no secret documents) or belongs to another field the question names."""
     text = _key(question)
-    fields = {f["name"] for f in catalog.get("fields") or []}
-    templates = set(catalog.get("templates") or [])
     found = []
     for term in GLOSSARY if glossary is None else glossary:
-        condition = term.get("condition") or {}
-        if condition.get("field") not in fields and not (condition.get("field") == "template" and condition.get("value") in templates):
+        condition = applicable_condition(term.get("condition"), catalog)
+        if condition is None:
             continue
+        own = {leaf.get("field") for leaf in condition_leaves(condition)}
+        after = [_key(cue) for cue in term.get("notAfter") or []]
+        matches = []
         for word in term.get("words") or []:
             match = re.search(_pattern(word), text)
-            if match and not re.search(_NEGATED, text[:match.start()]):
-                found.append((condition, term.get("words") or [], match.group(0)))
-                break
+            if not match or re.search(_NEGATED, text[:match.start()]):
+                continue
+            before = text[:match.start()]
+            if after and re.search(r"(?<!\w)(?:" + "|".join(map(re.escape, after)) + r")\s*$", before):
+                continue
+            if _field_named_for(match.group(0), text, catalog, own):
+                continue
+            matches.append(match.group(0))
+        if matches:
+            # The longest word as asked: «وثيقة سرية» rather than «سري» inside it, so it ties with the List choice.
+            found.append((condition, term.get("words") or [], max(matches, key=len)))
     return found
 
 
@@ -157,14 +221,16 @@ def _overlaps(phrase, value):
     return phrase in value or (len(value.replace(" ", "")) >= 4 and value in phrase)
 
 
-def _without_fields(node, fields, phrases=()):
-    """Drop the model's conditions on the grounded fields, or with a grounded value or word under another field."""
+def _without_fields(node, fields, phrases=(), tags=()):
+    """Drop the model's conditions on the grounded fields and tags, or with a grounded value or word under another field."""
     if not isinstance(node, dict):
         return node
     if node.get("conditions") is not None:
-        kept = [child for child in (_without_fields(c, fields, phrases) for c in node["conditions"]) if child is not None]
+        kept = [child for child in (_without_fields(c, fields, phrases, tags) for c in node["conditions"]) if child is not None]
         return None if not kept else kept[0] if len(kept) == 1 else {**node, "conditions": kept}
-    if node.get("tag") is None and (node.get("field") in fields or
+    if node.get("tag") is not None:
+        return None if node["tag"] in tags else node
+    if (node.get("field") in fields or
                                     (isinstance(node.get("value"), str) and any(_overlaps(p, node["value"]) for p in phrases))):
         return None
     return node
@@ -183,6 +249,26 @@ def ground_field_values(plan, question, catalog, glossary=None, option=None):
     value = _value(question, catalog, names) or _quoted_field_value(question, catalog) or (
         _quoted_field_value(option, catalog) if option else None)
     terms = glossary_conditions(question, catalog, glossary)
+    if value is not None and len(value[1]) > 1:
+        # «إجراء مسح الوثيقة فيها تحت الاجراء» names one of the fields that offer the choice: that field only.
+        named = [pair for pair in value[1] if _key(pair[0]) in _key(question)]
+        if named:
+            value = (value[0], named, value[2])
+    if value is not None and terms:
+        # The owner's term wins over a List choice it spells out («تحت الإجراء» = the archive field only, not the
+        # default «تحت الاجراء» of the indexing, scanning and audit fields, 2026-12-20); a longer choice wins over a
+        # term word inside it («سري للغاية» is that choice of «السرية», not the secrecy term).
+        text, asked_value = _key(question), _key(value[2])
+        start = text.find(asked_value)
+        span = range(start, start + len(asked_value)) if start >= 0 else range(0)
+
+        def clashes(word):
+            at = text.find(_key(word))
+            return at >= 0 and bool(set(span) & set(range(at, at + len(_key(word)))))
+        if any(clashes(word) and len(_key(word)) >= len(asked_value) for _, _, word in terms):
+            value = None
+        else:
+            terms = [term for term in terms if not clashes(term[2])]
     if value is None and not terms:
         return plan
     # Conditions the question never states go first: with «القرارات المؤرشفة» the model also asked for
@@ -196,8 +282,11 @@ def ground_field_values(plan, question, catalog, glossary=None, option=None):
         leaves = [{"field": field, "operator": "equals", "value": choice} for field, choice in pairs]
         filters = _and(filters, leaves[0] if len(leaves) == 1 else {"logic": "or", "conditions": leaves})
     for condition, words, _ in terms:
-        filters = _and(_without_fields(filters, {condition["field"]}, words), dict(condition))
-        if condition["field"] == "template":
+        leaves = list(condition_leaves(condition))
+        fields = {leaf["field"] for leaf in leaves if leaf.get("field")}
+        filters = _and(_without_fields(filters, fields, words, {leaf["tag"] for leaf in leaves if leaf.get("tag")}),
+                       json.loads(json.dumps(condition)))
+        if "template" in fields:
             grounded["template"] = None
     if filters == plan.get("filters") and grounded.get("template") == plan.get("template"):
         return plan

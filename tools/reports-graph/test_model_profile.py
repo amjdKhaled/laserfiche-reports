@@ -5,6 +5,8 @@ from unittest import mock
 from report_reasoning import model_profile, profile_tokens, strip_schema_keys
 
 
+# The profile rules for the qwen3.8 family, whatever model the local .env names (it says qwen3:8b since 2026-12-20).
+@mock.patch.dict(os.environ, {"REPORTS_THINKING_MODELS": "qwen3.8"})
 class ModelProfileTests(unittest.TestCase):
     def test_qwen38_thinks_with_model_card_sampling_and_fixed_context(self):
         with mock.patch.dict(os.environ, {}, clear=False):

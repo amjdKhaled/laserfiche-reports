@@ -84,6 +84,73 @@ def relative_period(question):
     return found[0] if len(set(found)) == 1 else None
 
 
+# «قبل شهر» = the count as it stood one month ago: everything up to that day (the user's decision, 2026-12-20:
+# «من النهارده ارجع شهر، اللي هو يوم 20-11»). «الشهر الماضي» stays the whole previous month.
+_AGO_UNITS = {"يوم": ("day", 1), "يومين": ("day", 2), "اسبوع": ("week", 1), "اسبوعين": ("week", 2),
+              "شهر": ("month", 1), "شهرين": ("month", 2), "سنه": ("year", 1), "سنتين": ("year", 2),
+              "عام": ("year", 1), "عامين": ("year", 2)}
+_AGO_PLURALS = {"ايام": "day", "اسابيع": "week", "شهور": "month", "اشهر": "month", "سنين": "year", "سنوات": "year", "اعوام": "year"}
+_AGO = re.compile(r"(?<!\w)قبل\s+(?:(\d{1,3})\s+)?(" + "|".join(sorted(list(_AGO_UNITS) + list(_AGO_PLURALS), key=len, reverse=True)) +
+                  r")(?=\s*(?:$|[؟?.!,،]|(?:من|في|و|تقريبا|بالظبط|بالضبط|بس|فقط|كام|كم)(?!\w)))")
+# «لسه تحت الإجراء من أكتر من شهر»: untouched since that day, the same bound as «قبل شهر» (2026-12-20).
+_OLDER = re.compile(r"(?<!\w)(?:اكتر|اكثر|ازيد)\s+من\s+(?:(\d{1,3})\s+)?(" + "|".join(sorted(list(_AGO_UNITS) + list(_AGO_PLURALS), key=len, reverse=True)) + r")(?!\w)")
+_AGO_EN = re.compile(r"(?<!\w)(?:(a|one|\d{1,3})\s+)(day|week|month|year)s?\s+ago(?!\w)")
+
+
+def older_than_day(question, today):
+    """The day «من أكتر من شهر» points back to («لسه تحت الإجراء من أكتر من شهر»), or None."""
+    return as_of_day(question, today, older=True)
+
+
+def as_of_day(question, today, older=False):
+    """The day «قبل شهر»/«قبل 3 أيام»/«a month ago» points back to, counted from today; None without one clear phrase.
+    A plural with no number («قبل شهور») has no fixed day."""
+    if not today:
+        return None
+    text = normalize_arabic(question)
+    found = [(m.group(1), m.group(2)) for m in (_OLDER if older else _AGO).finditer(text)]
+    if not older:
+        found += [("1" if m.group(1) in ("a", "one") else m.group(1), m.group(2)) for m in _AGO_EN.finditer(text.lower())]
+    if len(found) != 1:
+        return None
+    number, word = found[0]
+    if word in _AGO_UNITS:
+        unit, count = _AGO_UNITS[word]
+        if number:
+            return None  # «قبل 3 شهرين» is not a phrase
+    elif word in _AGO_PLURALS or word in ("day", "week", "month", "year"):
+        if not number:
+            return None
+        unit, count = _AGO_PLURALS.get(word, word), int(number)
+    else:
+        return None
+    today = date.fromisoformat(today) if isinstance(today, str) else today
+    if unit == "day":
+        return today - timedelta(days=count)
+    if unit == "week":
+        return today - timedelta(weeks=count)
+    months = today.year * 12 + today.month - 1 - (count if unit == "month" else 12 * count)
+    year, month = months // 12, months % 12 + 1
+    last = (date(year + (month == 12), month % 12 + 1, 1) - timedelta(days=1)).day
+    return date(year, month, min(today.day, last))
+
+
+def ground_as_of(filters, day, field, date_fields=("created", "modified")):
+    """Filters with every planned creation/modification condition replaced by «up to and including day» on field."""
+    drop = [leaf for leaf in _leaves(filters) if leaf.get("field") in set(date_fields) | {field}]
+    kept = _without(filters, drop) if drop else filters
+    condition = {"field": field, "operator": "through_period", "period": {"year": day.year, "month": day.month, "day": day.day}}
+    return condition if kept is None else {"logic": "and", "conditions": [kept, condition]}
+
+
+def _leaves(node):
+    if not isinstance(node, dict):
+        return []
+    if node.get("conditions") is not None:
+        return [leaf for child in node["conditions"] for leaf in _leaves(child)]
+    return [node]
+
+
 def period_bounds(unit, offset, today):
     """[start, end) dates of the period; weeks start on Sunday, as in the backend."""
     if unit == "day":
@@ -146,6 +213,10 @@ _NAMED_MONTH = re.compile(_P + r"(?:شهر\s+)?(" + "|".join(_MONTHS) + r")\s+(?
 
 
 _LONE_YEAR = re.compile(r"(?<!\w)(?:[وفب]?(?:في|سنه|عام|خلال)|in|during)\s+(?:(?:سنه|عام)\s+)?(\d{4})(?!\w)")
+# «في كل شهر من 2026»: after a per-month word, «من» names the year the months belong to, not a start
+# («من 2026» alone stays an open range). Live 2026-12-21: the monthly plan had no year at all.
+_MONTHS_OF_YEAR = re.compile(r"(?<!\w)(?:كل\s+شهر|لكل\s+شهر|شهريا|حسب\s+(?:ال)?شهر|(?:ال)?شهور|(?:ال)?اشهر|each\s+month|per\s+month|monthly)"
+                             r"\s+(?:من|of|in)\s+(?:(?:سنه|عام|year)\s+)?(\d{4})(?!\w)")
 
 
 def _after_range_word(text, start):
@@ -166,8 +237,11 @@ def fixed_named_period(question):
             return None
         year, month = found.pop()
         return {"year": year, "month": month}
-    years = list(_LONE_YEAR.finditer(text))
     numbers = {int(n) for n in re.findall(r"(?<!\d)\d{4}(?!\d)", text)}
+    of_year = {int(m.group(1)) for m in _MONTHS_OF_YEAR.finditer(text)}
+    if len(of_year) == 1 and len(numbers) == 1 and 1900 <= next(iter(of_year)) <= 2100:
+        return {"year": of_year.pop()}
+    years = list(_LONE_YEAR.finditer(text))
     if (not years or len({int(m.group(1)) for m in years}) != 1 or len(numbers) != 1 or
             any(_after_range_word(text, m.start()) for m in years) or not 1900 <= int(years[0].group(1)) <= 2100):
         return None
@@ -348,3 +422,52 @@ def retarget_date_field(filters, question, date_fields=("created", "modified")):
     for leaf in custom:
         filters = _replace(filters, leaf, {**leaf, "field": field})
     return filters
+
+
+_NUMERIC_DAY = re.compile(r"(?<![\d/.-])(\d{1,2})\s*[/.-]\s*(\d{1,2})\s*[/.-]\s*(20\d{2})(?![\d/.-])")
+
+
+def explicit_day(question):
+    """The one Gregorian day written as digits («11/10/2026» = 11 October: day/month/year, as Saudi and Egyptian users
+    write it), or None. «10/25/2026» can only be month/day. qwen3:8b read «11/10/2026» as 10 November (2026-12-20)."""
+    found = set()
+    for match in _NUMERIC_DAY.finditer(normalize_arabic(question)):
+        first, second, year = map(int, match.groups())
+        day, month = (second, first) if second > 12 >= first else (first, second)
+        try:
+            found.add(date(year, month, day))
+        except ValueError:
+            return None
+    return found.pop() if len(found) == 1 else None
+
+
+def ground_day(filters, day, field, date_fields=("created", "modified")):
+    """Filters with every planned date condition replaced by «on day» on field."""
+    drop = [leaf for leaf in _leaves(filters) if leaf.get("field") in set(date_fields) | {field}]
+    kept = _without(filters, drop) if drop else filters
+    condition = {"field": field, "operator": "in_period", "period": {"year": day.year, "month": day.month, "day": day.day}}
+    return condition if kept is None else {"logic": "and", "conditions": [kept, condition]}
+
+
+_PERIOD_START = re.compile(r"(?<!\w)(?:من|منذ|مع)\s+(?:ال)?(?:اول|بدايه|بدء|مطلع)\s+(?:ال)?(سنه|عام|شهر)(?:\s+(?:الحاليه|الحالي|دي|ده|هذه|هذا))?(?!\s+(?:الماضي|الماضيه|اللي\s+فات|اللي\s+فاتت|القادم|القادمه|الجاي|الجايه|\d))"
+                           r"|(?<!\w)(?:since\s+the\s+(?:start|beginning)\s+of\s+the\s+(year|month)|(year|month)\s+to\s+date)(?!\w)")
+
+
+def period_start(question, today):
+    """The first day of the current year or month for «من أول السنة»، «منذ بداية الشهر»، «since the start of the year»,
+    or None. qwen3:8b dropped «من أول السنة» and counted every archived document (2026-12-20)."""
+    match = _PERIOD_START.search(normalize_arabic(question).lower())
+    if not match or not today:
+        return None
+    if isinstance(today, str):
+        today = date.fromisoformat(today[:10])
+    unit = next(g for g in match.groups() if g)
+    return date(today.year, 1, 1) if unit in ("سنه", "عام", "year") else date(today.year, today.month, 1)
+
+
+def ground_from_day(filters, day, field, date_fields=("created", "modified")):
+    """Filters with every planned date condition replaced by «from day to today» on field."""
+    drop = [leaf for leaf in _leaves(filters) if leaf.get("field") in set(date_fields) | {field}]
+    kept = _without(filters, drop) if drop else filters
+    condition = {"field": field, "operator": "from_period", "period": {"year": day.year, "month": day.month, "day": day.day}}
+    return condition if kept is None else {"logic": "and", "conditions": [kept, condition]}

@@ -23,7 +23,7 @@ _DOMAIN = (
     "october november december"
 ).split()
 # Real words one slip away from a planning word.
-_KEEP = {"مجلات", "مجلس", "قوارب", "مستعد", "وثائقي", "اتعلمت", "older", "holder", "match", "matches", "documented"}
+_KEEP = {"مجلات", "مجلس", "قوارب", "مستعد", "وثائقي", "اتعلمت", "موعد", "انجاز", "اجابه", "سيره", "اجابات", "مدفق", "مفهوم", "older", "holder", "match", "matches", "documented"}
 # English planning words users write in Arabic letters, and their Arabic meaning.
 _TRANSLITERATED = {"template": "قالب", "templates": "قوالب", "folder": "مجلد", "folders": "مجلدات",
                    "document": "وثيقة", "documents": "وثائق"}
@@ -127,7 +127,7 @@ def _vocabulary(catalog, glossary):
         known |= _words(tag.get("name") or "")
     for field in catalog.get("fields") or []:
         known |= _words(field.get("name") or "")
-        for value in field.get("listValues") or []:
+        for value in (field.get("listValues") or []) + (field.get("usedValues") or []):
             known |= _words(value)
     domain = {normalize_arabic(w): w for w in _DOMAIN}
     for term in glossary or []:
@@ -187,7 +187,7 @@ def _names(catalog):
     for tag in catalog.get("tags") or []:
         yield tag["name"], _TAG_CUE
     for field in catalog.get("fields") or []:
-        for value in field.get("listValues") or []:
+        for value in dict.fromkeys((field.get("listValues") or []) + (field.get("usedValues") or [])):
             if len(value.split()) >= 2:
                 yield value, None
 

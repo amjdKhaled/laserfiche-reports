@@ -39,7 +39,30 @@ def breakdown_dimensions(question, catalog):
         return []
     if units:
         found.append({"field": period_field(question) or "created", "bucket": units.pop()})
+    if not found and (field := _named_list_field(text, catalog)):
+        found.append({"field": field})
     return found
+
+
+def _named_list_field(text, catalog):
+    """The one List field named right after «حسب/بحسب/by»: «عدد الوثائق حسب السرية» came back as a search for secret
+    documents (2026-12-20). Two fields with the same name («الإدارة»، «الادارة») are no single answer."""
+    hits = {}
+    for field in catalog.get("fields") or []:
+        if (field.get("fieldType") or "").lower() != "list":
+            continue
+        name = normalize_arabic(field["name"]).replace("*", "").strip()
+        bare = name[2:] if name.startswith("ال") else name
+        if len(bare) < 3:
+            continue
+        match = re.search(r"(?<!\w)(?:حسب|بحسب|by)\s+(?:ال)?" + re.escape(bare) + r"(?!\w)", text)
+        if match:
+            hits.setdefault(bare, set()).add(field["name"])
+    if not hits:
+        return None
+    longest = max(hits, key=len)
+    names = hits[longest]
+    return next(iter(names)) if len(names) == 1 else None
 
 
 # A count question opens with its count word, after at most two polite words: «كم عدد الوثائق في المستودع؟»,

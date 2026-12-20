@@ -10,7 +10,9 @@ from calendar_grounding import normalize_arabic
 
 _SUBFOLDERS = (r"\s+(?:و\s*|مع\s+|بما\s+فيه(?:ا)?\s+)?(?:كل\s+|جميع\s+)?"
                r"(?:(?:ما|اللي)\s+(?:تحته|تحتها|بداخله|داخله|يندرج(?:\s+تحته)?(?:\s+المجلد)?)"
-               r"|(?:المجلدات|مجلداته)(?:\s+(?:اللي|التي))?\s+(?:الفرعيه|تحته|بداخله|داخله))(?!\w)"
+               r"|(?:المجلدات|مجلداته)(?:\s+(?:اللي|التي))?\s+(?:الفرعيه|تحته|بداخله|داخله)"
+               # «مجلد الوارد وفروعه» (2026-12-20): the name was read as «الوارد وفروعه».
+               r"|فروع(?:ه|ها))(?!\w)"
                # English (2026-10-29): «and its subfolders», «including subfolders», «and everything under it», «recursively».
                r"|\s+(?:(?:and|including|with|plus)\s+(?:all\s+)?(?:of\s+)?(?:its\s+|the\s+)?(?:sub-?folders|everything\s+(?:under|inside|below)\s+it)"
                r"|recursively)(?!\w)")
