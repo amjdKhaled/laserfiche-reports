@@ -27,6 +27,9 @@ internal sealed class InMemorySearchAuditLog : ISearchAuditLog
     private const int MaxCapacity = 10_000;
 
     private readonly ConcurrentQueue<SearchAuditEntry> _entries = new();
+    private readonly TimeProvider _clock;
+
+    public InMemorySearchAuditLog(TimeProvider? clock = null) => _clock = clock ?? TimeProvider.System;
 
     /// <inheritdoc />
     public Task RecordSearchAsync(string repositoryId, string query, CancellationToken cancellationToken = default)
@@ -34,7 +37,7 @@ internal sealed class InMemorySearchAuditLog : ISearchAuditLog
         if (string.IsNullOrWhiteSpace(query) || string.IsNullOrWhiteSpace(repositoryId))
             return Task.CompletedTask;
 
-        _entries.Enqueue(new SearchAuditEntry(repositoryId.Trim(), query.Trim(), DateTimeOffset.UtcNow));
+        _entries.Enqueue(new SearchAuditEntry(repositoryId.Trim(), query.Trim(), _clock.GetUtcNow()));
 
         // Trim to cap — dequeue oldest entries when over limit.
         // Count/TryDequeue are not atomic together, so under heavy concurrency
@@ -54,7 +57,9 @@ internal sealed class InMemorySearchAuditLog : ISearchAuditLog
         int days = 7,
         CancellationToken cancellationToken = default)
     {
-        var now    = DateTimeOffset.UtcNow.Date;
+        // Days are the server's local days, like the entries below. The UTC date made the buckets end a day
+        // early from midnight to 03:00 Saudi time, so that day's searches were in no bucket (2026-12-21).
+        var now    = TimeZoneInfo.ConvertTime(_clock.GetUtcNow(), _clock.LocalTimeZone).Date;
         var cutoff = now.AddDays(-(days - 1));
 
         // Initialise all buckets with 0
@@ -67,7 +72,7 @@ internal sealed class InMemorySearchAuditLog : ISearchAuditLog
         foreach (var entry in _entries)
         {
             if (!IsRepo(entry, repositoryId)) continue;
-            var day = DateOnly.FromDateTime(entry.SearchedAt.LocalDateTime);
+            var day = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(entry.SearchedAt, _clock.LocalTimeZone).DateTime);
             if (buckets.ContainsKey(day))
                 buckets[day]++;
         }
