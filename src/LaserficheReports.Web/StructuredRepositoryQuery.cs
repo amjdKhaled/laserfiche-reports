@@ -54,7 +54,7 @@ internal static class RepositoryDates
 /// <summary>Only schema-verified data becomes Laserfiche syntax. No natural-language routing here.</summary>
 internal static class StructuredRepositoryQuery
 {
-    internal static readonly string[] Builtins = ["entryId", "name", "created", "modified", "template", "creator", "pageCount"];
+    internal static readonly string[] Builtins = ["entryId", "name", "created", "modified", "template", "creator", "pageCount", "extension"];
     internal static LFFieldDefinition ResolveField(string name, IEnumerable<LFFieldDefinition> schema)
     {
         var exact = schema.Where(f => f.Name == name).ToArray();
@@ -67,7 +67,7 @@ internal static class StructuredRepositoryQuery
     internal static string TypeOf(string field, IEnumerable<LFFieldDefinition> schema) => field switch
     {
         "entryId" or "pageCount" => "Integer", "created" or "modified" => "DateTime",
-        "name" or "template" or "creator" => "String", _ => ResolveField(field, schema).FieldType
+        "name" or "template" or "creator" or "extension" => "String", _ => ResolveField(field, schema).FieldType
     };
     internal static bool IsDate(string type) => type.Equals("Date", StringComparison.OrdinalIgnoreCase) || type.Equals("DateTime", StringComparison.OrdinalIgnoreCase);
     internal static bool IsNumber(string type) => new[] { "Integer", "LongInteger", "Number", "Decimal", "Double", "ShortInteger", "Long", "Short" }.Contains(type, StringComparer.OrdinalIgnoreCase);
@@ -97,7 +97,7 @@ internal static class StructuredRepositoryQuery
         var field = filter.Field;
         var type = TypeOf(field, schema);
         var name = Builtins.Contains(field) ? field : ResolveField(field, schema).Name;
-        var key = field switch { "entryId" => "ID", "name" => "Name", "created" => "Created", "modified" => "Modified", "template" => "TemplateName", "creator" => "Creator", "pageCount" => "PageCount", _ => null };
+        var key = field switch { "entryId" => "ID", "name" => "Name", "created" => "Created", "modified" => "Modified", "template" => "TemplateName", "creator" => "Creator", "pageCount" => "PageCount", "extension" => "Ext", _ => null };
         string Clause(string op, string value) => key is null
             ? $"{{[]:[{LiveRepositoryReportService.Term(name, true)}]{op}\"{value}\"}}"
             : $"{{LF:{key}{op}{(field is "entryId" or "pageCount" ? value : "\"" + value + "\"")}}}";
@@ -140,6 +140,17 @@ internal static class StructuredRepositoryQuery
                 return number.ToString(CultureInfo.InvariantCulture);
             }
             return LiveRepositoryReportService.Term(literal);
+        }
+        if (field == "extension")
+        {
+            // «الوثائق ال pdf» (2026-12-30): the electronic file's extension, {LF:Ext="pdf"} in Laserfiche's search syntax.
+            // «مش pdf» includes scanned documents that have no electronic file, so it is a set difference.
+            var extension = (filter.Value ?? "").Trim().TrimStart('.').ToLowerInvariant();
+            if (filter.Operator is not ("equals" or "not_equals") || filter.Upper != null || filter.Relative != null || filter.UpperRelative != null ||
+                extension.Length is < 1 or > 10 || !extension.All(char.IsAsciiLetterOrDigit))
+                throw new ArgumentException("نوع الملف غير صالح؛ استخدم امتدادًا مثل pdf أو docx.");
+            var clause = $"{{LF:Ext=\"{extension}\"}}";
+            return filter.Operator == "equals" ? clause : $"({{LF:Name=\"*\", Type=D}} - {clause})";
         }
         if (field == "template" && filter.Operator is "is_empty" or "is_not_empty")
         {

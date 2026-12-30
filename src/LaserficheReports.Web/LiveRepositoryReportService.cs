@@ -396,7 +396,7 @@ internal sealed class LiveRepositoryReportService(ILaserficheEntryService entrie
     internal static string FieldLabel(string? field) => field switch
     {
         "entryId" => "رقم الوثيقة", "name" => "اسم الوثيقة", "created" => "تاريخ الإنشاء", "modified" => "آخر تعديل",
-        "template" => "القالب", "creator" => "المنشئ", "pageCount" => "عدد الصفحات", _ => field ?? ""
+        "template" => "القالب", "creator" => "المنشئ", "pageCount" => "عدد الصفحات", "extension" => "نوع الملف", _ => field ?? ""
     };
     private static readonly string[] ArabicDays = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
     private static readonly string[] ArabicMonths = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
@@ -603,7 +603,7 @@ internal sealed class LiveRepositoryReportService(ILaserficheEntryService entrie
             if (plan.Template != null) throw new ArgumentException("هذه الأداة تعرض تعريفات حقول المستودع؛ ربط الحقول بتعريف قالب بعينه غير متاح من عقد الخدمة الحالي.");
             var definitions = (await SchemaAsync(ct)).Values;
             if (plan.Field != null) definitions = [StructuredRepositoryQuery.ResolveField(plan.Field, definitions)];
-            return new ChatResult("# حقول المستودع الحالية\n\n| الحقل | النوع | متعدد القيم | إلزامي |\n| --- | --- | --- | --- |\n" + string.Join("\n", definitions.Select(f => $"| {ReportSupport.Cell(f.Name)} | {ReportSupport.Cell(f.FieldType)} | {f.IsMultiValue} | {f.IsRequired} |")), []);
+            return new ChatResult($"# حقول المستودع الحالية\n\nعدد الحقول: {definitions.Count()}\n\n| الحقل | النوع | متعدد القيم | إلزامي |\n| --- | --- | --- | --- |\n" + string.Join("\n", definitions.Select(f => $"| {ReportSupport.Cell(f.Name)} | {ReportSupport.Cell(f.FieldType)} | {f.IsMultiValue} | {f.IsRequired} |")), []);
         }
         if (plan.Operation == "folder_information")
         {
@@ -615,7 +615,7 @@ internal sealed class LiveRepositoryReportService(ILaserficheEntryService entrie
         if (plan.Operation == "templates")
         {
             var list = await TemplatesAsync(ct);
-            return new ChatResult("# قوالب المستودع\n\n| رقم القالب | اسم القالب |\n| --- | --- |\n" +
+            return new ChatResult($"# قوالب المستودع\n\nعدد القوالب: {list.Count()}\n\n| رقم القالب | اسم القالب |\n| --- | --- |\n" +
                 string.Join("\n", list.Select(t => $"| {t.Id} | {ReportSupport.Cell(t.Name)} |")), []);
         }
         if (plan.Operation == "metadata")

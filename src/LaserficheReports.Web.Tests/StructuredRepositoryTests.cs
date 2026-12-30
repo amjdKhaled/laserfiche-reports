@@ -149,6 +149,39 @@ public class StructuredRepositoryTests
     public void InvalidFieldsTypesValuesAndQueryInjectionNeverExecute(string field, string op, string value) =>
         Assert.Throws<ArgumentException>(() => StructuredRepositoryQuery.Compile(new(field, op, value), Schema, Today));
 
+    [Theory]
+    [InlineData("equals", "pdf", "{LF:Ext=\"pdf\"}")]
+    [InlineData("equals", ".PDF", "{LF:Ext=\"pdf\"}")]
+    [InlineData("not_equals", "docx", "({LF:Name=\"*\", Type=D} - {LF:Ext=\"docx\"})")]
+    public void FileTypeFiltersByTheElectronicFileExtension(string op, string value, string expected) =>
+        Assert.Equal(expected, StructuredRepositoryQuery.Compile(new("extension", op, value), Schema, Today));
+
+    [Theory]
+    [InlineData("equals", "pdf\"} | {LF:ID=99}")]
+    [InlineData("equals", "*")]
+    [InlineData("equals", "")]
+    [InlineData("contains", "pdf")]
+    [InlineData("is_empty", null)]
+    public void FileTypeAcceptsOnlyAPlainExtension(string op, string? value) =>
+        Assert.Throws<ArgumentException>(() => StructuredRepositoryQuery.Compile(new("extension", op, value), Schema, Today));
+
+    [Fact]
+    public void ArchivedPdfDocumentsOfOneMonthKeepAllThreeConditions()
+    {
+        // The live question of 2026-12-30 that returned every archived document.
+        var filter = new RepositoryFilter(Logic: "and", Conditions: [new("الحالة", "equals", "نعم"),
+            new("modified", "in_period", Period: new(2026, 9)), new("extension", "equals", "pdf")]);
+        Assert.Equal("({[]:[الحالة]=\"نعم\"} & ({LF:Modified>=\"2026-09-01\"} & {LF:Modified<\"2026-10-01\"}) & {LF:Ext=\"pdf\"})",
+            StructuredRepositoryQuery.Compile(filter, Schema, Today));
+    }
+
+    [Fact]
+    public void GroupingOrSortingByFileTypeIsRefusedInsteadOfShowingBlankGroups()
+    {
+        Assert.Throws<ArgumentException>(() => RepositoryAggregation.Validate(new QueryPlan("group", GroupFields: [new("extension")]), Schema));
+        Assert.Throws<ArgumentException>(() => RepositoryAggregation.Validate(new QueryPlan("search", SortField: "extension"), Schema));
+    }
+
     [Fact]
     public void InvertedRangeAndMixedRelativeLiteralAreRejected()
     {

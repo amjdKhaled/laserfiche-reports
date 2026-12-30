@@ -21,6 +21,9 @@ internal static class RepositoryAggregation
     internal static void Validate(QueryPlan plan, IEnumerable<LFFieldDefinition> schema)
     {
         if ((plan.GroupFields?.Length ?? 0) > 4 || (plan.Metrics?.Length ?? 0) > 4) throw new ArgumentException("حدد حتى أربعة أبعاد ومقاييس.");
+        // Search results carry no file extension, so a grouping would put every document under an empty name.
+        if ((plan.GroupFields ?? []).Any(g => g.Field == "extension") || (plan.Metrics ?? []).Any(m => m.Field == "extension") || plan.SortField == "extension")
+            throw new ArgumentException("التجميع أو الترتيب حسب نوع الملف غير متاح؛ يمكن التصفية بنوع محدد مثل PDF أو Word.");
         foreach (var group in plan.GroupFields ?? [])
         {
             var type = StructuredRepositoryQuery.TypeOf(group.Field, schema);
