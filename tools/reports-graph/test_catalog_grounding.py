@@ -223,3 +223,21 @@ class TemplateNamedLikeAFolderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WrittenTemplateTests(unittest.TestCase):
+    """Prompt v2 replay 2026-12-21: a full template name written with no «قالب» came back as a status value."""
+    CATALOG_LONG = {"templates": ["المركز الوطني للوثائق و المحفوظات", "المركز الوطني للوثائق و المحفوظات (احمر)", "القرار"],
+                    "fields": [{"name": "حالة الوثيقة", "fieldType": "List", "listValues": ["تم الايداع (المركز الوطني)"]}], "tags": []}
+    STATUS = {"field": "حالة الوثيقة", "operator": "equals", "value": "تم الايداع (المركز الوطني)"}
+
+    def test_a_full_long_template_name_is_the_template(self):
+        plan = {"operation": "search", "template": None, "name": None, "requiresFilter": True, "filters": self.STATUS}
+        grounded = ground_catalog_scope(plan, "اعطيني تقرير عن الوثائق الموجودة في مركز الوطني للوثائق و المحفوظات", self.CATALOG_LONG)
+        self.assertEqual("المركز الوطني للوثائق و المحفوظات", grounded["template"])
+        self.assertIsNone(grounded["filters"])
+
+    def test_a_short_name_or_a_folder_is_left_alone(self):
+        plan = {"operation": "search", "template": None, "name": None, "requiresFilter": False, "filters": None}
+        self.assertIs(plan, ground_catalog_scope(plan, "الوثائق اللي فيها القرار", self.CATALOG_LONG))
+        self.assertIs(plan, ground_catalog_scope(plan, "الوثائق في مجلد المركز الوطني للوثائق و المحفوظات", self.CATALOG_LONG))

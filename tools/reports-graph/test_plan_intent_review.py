@@ -38,21 +38,30 @@ class PlanIntentReviewTests(unittest.TestCase):
             self.assertNotIn("2036", call[0].content)
 
     def test_schema_valid_semantic_errors_require_repair_and_reaudit(self):
+        # Each draft holds a condition: one that drops every condition of the question never reaches the reviewer
+        # (condition_check, 2026-12-30).
+        rejected = {"field": "حالة السجل", "operator": "not_equals", "value": "مرفوض"}
+        accepted = {"logic": "or", "conditions": [{"field": "حالة السجل", "operator": "equals", "value": value}
+                                                  for value in ("مقبول", "تحت الإجراء")]}
+        expired = {"field": "أجل الحفظ", "operator": "less_than", "relative": {"unit": "day"}}
+        until = {"field": "أجل الحفظ", "operator": "less_than", "value": "2037-01-01"}
+        month = {"field": "created", "operator": "in_period", "period": {"year": 2026, "month": 12}}
         cases = [
-            ("كم وثيقة غير مرفوضة؟", "outputMatches", "A count was replaced by a list."),
-            ("اعرضها في نفس المجلد", "scopeMatches", "Previous folder selection was dropped."),
-            ("مقبول أو تحت الإجراء والقسم مالية", "conditionsMatch", "OR alternatives became AND."),
-            ("اعرض غير المرفوضة", "conditionsMatch", "Negation was lost."),
-            ("عدد الوثائق المنتهي أجل حفظها", "fieldsMatch", "Creation date substituted for expiry."),
-            ("اعرض وثائق هذا الشهر", "datesMatch", "Exclusive end incorrectly became inclusive."),
-            ("عددها حتى 2036 وما أقل", "outputMatches", "Upper bound became an oldest-document output."),
+            ("كم وثيقة غير مرفوضة؟", rejected, "outputMatches", "A count was replaced by a list."),
+            ("اعرضها في نفس المجلد", None, "scopeMatches", "Previous folder selection was dropped."),
+            ("كم مقبول أو تحت الإجراء والقسم مالية", accepted, "conditionsMatch", "OR alternatives became AND."),
+            ("كم غير المرفوضة", rejected, "conditionsMatch", "Negation was lost."),
+            ("عدد الوثائق المنتهي أجل حفظها", expired, "fieldsMatch", "Creation date substituted for expiry."),
+            ("عدد وثائق هذا الشهر", month, "datesMatch", "Exclusive end incorrectly became inclusive."),
+            ("عددها حتى 2036 وما أقل", until, "outputMatches", "Upper bound became an oldest-document output."),
         ]
-        for question, check, issue in cases:
+        for question, condition, check, issue in cases:
             with self.subTest(question=question):
-                corrected = plan(countOnly=True)
-                model = FakeModel([json.dumps(plan()), json.dumps(review(**{check: False, "issues": [issue]})),
+                corrected = plan(condition, countOnly=True)
+                model = FakeModel([json.dumps(plan(condition)), json.dumps(review(**{check: False, "issues": [issue]})),
                                    json.dumps(corrected), json.dumps(review())])
-                result = plan_reports(model, {"question": question, "catalog": CATALOG}, review_intent=True)
+                history = [{"role": "user", "text": "كم وثيقة في مجلد الوثائق"}] if question.startswith("اعرضها") else []
+                result = plan_reports(model, {"question": question, "catalog": CATALOG, "history": history}, review_intent=True)
                 self.assertEqual(len(model.calls), 4)
                 self.assertTrue(result["reports"][0]["countOnly"])
                 self.assertIn("Intent review rejected", model.calls[2][-1].content)
@@ -65,7 +74,7 @@ class PlanIntentReviewTests(unittest.TestCase):
                 {"field": "حالة السجل", "operator": "equals", "value": "تحت الإجراء"}]},
             {"field": "مدة النشاط", "operator": "less_or_equal", "value": "10"}]}
         output = plan(condition, countOnly=True)
-        history = [{"role": "user", "text": "في مجلد الوثائق"}]
+        history = [{"role": "user", "text": "السجلات المقبولة أو تحت الإجراء في مجلد الوثائق"}]
         model = FakeModel([json.dumps(output), json.dumps(review())])
         result = plan_reports(model, {"question": "كم منها مدة النشاط فيها 10 أو أقل؟", "catalog": CATALOG,
                                     "history": history, "today": "2026-10-07"}, review_intent=True)
@@ -78,7 +87,7 @@ class PlanIntentReviewTests(unittest.TestCase):
     def test_repeated_semantic_rejection_never_returns_an_executable_plan(self):
         rejected = review(fieldsMatch=False, issues=["Unknown meaning of active duration"],
                           clarification="هل تقصد مدة النشاط أم تاريخ انتهاء الحفظ؟")
-        model = FakeModel([json.dumps(plan()), json.dumps(rejected)] * 2)
+        model = FakeModel([json.dumps(plan({"field": "مدة النشاط", "operator": "is_not_empty"})), json.dumps(rejected)] * 2)
         result = plan_reports(model, {"question": "كم وثيقة نشطة؟", "catalog": CATALOG}, review_intent=True)
         self.assertEqual(result["reports"][0]["operation"], "clarify")
         self.assertIsNone(result["reports"][0]["filters"])

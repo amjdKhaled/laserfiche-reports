@@ -7,6 +7,7 @@ name with Arabic spelling normalization), its direct contents unless the questio
 import re
 
 from calendar_grounding import normalize_arabic
+from month_grounding import month_numbers
 
 _SUBFOLDERS = (r"\s+(?:و\s*|مع\s+|بما\s+فيه(?:ا)?\s+)?(?:كل\s+|جميع\s+)?"
                r"(?:(?:ما|اللي)\s+(?:تحته|تحتها|بداخله|داخله|يندرج(?:\s+تحته)?(?:\s+المجلد)?)"
@@ -18,6 +19,8 @@ _SUBFOLDERS = (r"\s+(?:و\s*|مع\s+|بما\s+فيه(?:ا)?\s+)?(?:كل\s+|جم�
                r"|recursively)(?!\w)")
 # The folder name ends before a relative clause, a qualifier or punctuation.
 _NAME_END = (r"(?=" + _SUBFOLDERS + r"|\s+(?:التي|اللتي|الذي|اللذي|اللي|فقط|خلال|المنشاه|المنشئه|المعدله|"
+             # «في فولدر المسودات من نوع وورد» was searched as a folder of that whole name (2026-12-30).
+             r"و?من\s+(?:نوع|صيغه|قالب)|و?(?:بصيغه|صيغتها|نوعها|بقالب|قالبها|بوسم|عليها|وسمها|حالتها|حالته|تاريخها|اولويتها)|واللي|"
              r"والتي|واللتي|حيث|بتاريخ|منذ|قبل|بعد|حتي|that|which|where|created|modified|updated|added|only|during|since|"
              r"before|after|between|from|in\s+(?:the\s+)?(?:last|this|past|current|previous))(?!\w)|\s*[؟?.,،:;!]|$)")
 # Every word users write for a folder (2026-10-29): «ملف» is left out, it means a document.
@@ -44,6 +47,13 @@ def _without_template_names(text, templates):
     return text
 
 
+# «مجلد تقارير الشهر» keeps its name: a bare «الشهر» is no period.
+_UNIT = r"(?:ال)?(?:يوم|اسبوع|شهر|سنه|عام)"
+_PERIOD_END = re.compile(r"(?<=\S)\s+(?:اليوم|النهارده|انهارده|امس|امبارح|البارح|البارحه|هاليوم|هالاسبوع|هالشهر|هالسنه|(?:هذا|هذه|هذي)\s+" + _UNIT + r"|" +
+                         _UNIT + r"\s+(?:ده|دي|هذا|هذه|الحالي|الحاليه|الماضي|الماضيه|الفائت|الفائته|السابق|السابقه|اللي\s+فات|اللي\s+فاتت)|"
+                         r"السنادي|today|yesterday|(?:this|last)\s+(?:week|month|year))$")
+
+
 def folder_scope(question, templates=()):
     """(folder name, include subfolders) for exactly one «مجلد X» in the question, otherwise None."""
     text = _without_template_names(normalize_arabic(question), templates)
@@ -53,9 +63,16 @@ def folder_scope(question, templates=()):
         archive = re.search(r"(?<!\w)(?:داخل|بداخل|جوا|جوه|في)\s+(مركز الوثائق والمحفوظات)(?!\w)", text)
         if archive and not re.search(r"نقل|ارشف|تاريخ|متي|متى|(?<!\w)(?:مو|مب|موب|مش|ليس|ليست|ما|لا|غير|بدون)(?!\w)", text[:archive.start()]):
             return _original_spelling(question, archive.group(1)), bool(re.search(_SUBFOLDERS, text[archive.end():]))
+        # «كم وثيقة في الوارد؟» is the folder; it was read as the place of receipt «الواردة» (2026-12-31).
+        tray = re.search(r"(?:(?<!\w)(?:في|داخل|جوا)\s+|^\s*)(ال(?:وارد|صادر))(?=\W*$)|(?<!\w)(?:في|داخل|جوا)\s+(ال(?:وارد|صادر))(?!\w)", text)
+        if tray:
+            return _original_spelling(question, tray.group(1) or tray.group(2)), bool(re.search(_SUBFOLDERS, text[tray.end():]))
     if len(matches) != 1:
         return None
-    name = matches[0].group("name").strip()
+    # «في مجلد الوارد اليوم» was searched as a folder named «الوارد اليوم» (2026-12-30): the period is no part of it.
+    name = _PERIOD_END.sub("", matches[0].group("name").strip()).strip()
+    # «وثائق مجلد الوارد السرية»: a feminine adjective is about the documents, not «الوارد» (2026-12-31).
+    name = re.sub(r"^(ال(?:وارد|صادر|ارشيف))\s+و?ال\w+ه(?:\s.*)?$", r"\1", name)
     if (not name or len(name) > 120 or re.search(r"(?<!\w)[وفبل]{0,2}(?:ال)?" + _FOLDER_WORD + r"(?!\w)", name) or
             re.fullmatch(r"(?:رقم\s*)?\d+", name)):
         return None  # Two folders, or a folder ID («المجلد رقم 42»), stay with the planner.
@@ -134,7 +151,7 @@ def plain_folder_listing(question, templates=()):
     return all(_listing_word(word) for word in re.findall(r"\w+", rest))
 
 
-_BUILTINS = ("created", "modified", "name", "template", "entryId", "creator", "pageCount")
+_BUILTINS = ("created", "modified", "name", "template", "entryId", "creator", "pageCount", "extension")
 
 
 def without_unasked_fields(node, question, grounded_names):
@@ -161,6 +178,9 @@ def without_unasked_fields(node, question, grounded_names):
     # Date/schema validation remains in the planner; the year must occur outside
     # grounded names and must not be a substring of a different number.
     period = node.get("period")
+    # «في شهر 9» states the period without a year: live 2026-12-30 this dropped September and listed every archived document.
+    if isinstance(period, dict) and period.get("month") in month_numbers(question):
+        return node
     year = period.get("year") if isinstance(period, dict) else None
     if type(year) is int and re.search(r"(?<!\d)" + re.escape(str(year)) + r"(?!\d)", rest):
         return node

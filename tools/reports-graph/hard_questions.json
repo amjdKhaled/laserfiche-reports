@@ -786,15 +786,12 @@
    "id": "color-variant-template",
    "question": "وثائق قالب طلب ترشيح لدورة تدريبية (اخضر) اللي عليها وسم تم القبول",
    "expect": {
-    "template": "طلب ترشيح لدورة تدريبية(اخضر)",
-    "filters": {
-     "tag": "تم القبول",
-     "operator": "has_tag"
-    }
+    "operation": "clarify"
    },
    "truth": {
-    "count": 16
-   }
+    "count": null
+   },
+   "note": "القالب اتشال من المستودع (كتالوج 2026-12-30): المتوقع رد إن القالب مش موجود، مش وثائق قالب تاني."
   },
   {
    "id": "template-without-tag",
@@ -838,12 +835,12 @@
    "id": "red-not-base-template",
    "question": "وثائق قالب المركز الوطني للوثائق و المحفوظات (احمر)",
    "expect": {
-    "template": "المركز الوطني للوثائق و المحفوظات (احمر)"
+    "operation": "clarify"
    },
    "truth": {
-    "count": 10
+    "count": null
    },
-   "note": "غير القالب الأساسي (34)."
+   "note": "القالب اتشال من المستودع (كتالوج 2026-12-30): المتوقع رد إن القالب مش موجود، مش وثائق قالب تاني."
   },
   {
    "id": "unknown-template",
@@ -918,28 +915,12 @@
    "id": "template-tag-month",
    "question": "وثائق قالب SASO (5) اللي عليها وسم تم نشر الوثيقة واتعملت في يونيو 2026",
    "expect": {
-    "template": "SASO (5)",
-    "filters": {
-     "logic": "and",
-     "conditions": [
-      {
-       "field": "created",
-       "operator": "in_period",
-       "period": {
-        "year": 2026,
-        "month": 6
-       }
-      },
-      {
-       "tag": "تم نشر الوثيقة",
-       "operator": "has_tag"
-      }
-     ]
-    }
+    "operation": "clarify"
    },
    "truth": {
-    "count": 4
-   }
+    "count": null
+   },
+   "note": "القالب اتشال من المستودع (كتالوج 2026-12-30): المتوقع رد إن القالب مش موجود، مش وثائق قالب تاني."
   },
   {
    "id": "value-under-action-count",

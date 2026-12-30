@@ -1,0 +1,2423 @@
+{
+ "description": "103+ questions of 2026-12-30 on the owner's repository: Saudi, Egyptian and formal Arabic. A question the product cannot answer must end in a clarification, never in a count.",
+ "today": "2026-12-30",
+ "strict": true,
+ "cases": [
+  {
+   "id": "t-circulars",
+   "group": "قوالب",
+   "question": "ابغى كل التعاميم",
+   "expect": {
+    "anyOf": [
+     {
+      "template": "التعميم",
+      "absent": [
+       "filters"
+      ]
+     },
+     {
+      "leaves": [
+       {
+        "field": "template",
+        "operator": "equals",
+        "value": "التعميم"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "t-decisions-year",
+   "group": "قوالب",
+   "question": "كم قرار عندنا هالسنة؟",
+   "expect": {
+    "anyOf": [
+     {
+      "template": "القرار",
+      "leaves": [
+       {
+        "field": "created",
+        "operator": "in_period",
+        "period": {
+         "year": 2026
+        }
+       }
+      ],
+      "countOnly": true
+     },
+     {
+      "leaves": [
+       {
+        "field": "template",
+        "operator": "equals",
+        "value": "القرار"
+       },
+       {
+        "field": "created",
+        "operator": "in_period",
+        "period": {
+         "year": 2026
+        }
+       }
+      ],
+      "countOnly": true
+     }
+    ]
+   }
+  },
+  {
+   "id": "t-leave-last-month",
+   "group": "قوالب",
+   "question": "عطني طلبات الإجازة اللي انضافت الشهر الماضي",
+   "expect": {
+    "anyOf": [
+     {
+      "template": "طلبات الإجازة",
+      "leaves": [
+       {
+        "field": "created",
+        "operator": "in_period",
+        "period": {
+         "year": 2026,
+         "month": 11
+        }
+       }
+      ]
+     },
+     {
+      "leaves": [
+       {
+        "field": "template",
+        "operator": "equals",
+        "value": "طلبات الإجازة"
+       },
+       {
+        "field": "created",
+        "operator": "in_period",
+        "period": {
+         "year": 2026,
+         "month": 11
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "t-two",
+   "group": "قوالب",
+   "question": "وثائق قالب وثيقة افصاح أو وثيقة شراء",
+   "expect": {
+    "filters": {
+     "logic": "or",
+     "conditions": [
+      {
+       "field": "template",
+       "operator": "equals",
+       "value": "وثيقة افصاح"
+      },
+      {
+       "field": "template",
+       "operator": "equals",
+       "value": "وثيقة شراء"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "t-not-archived",
+   "group": "قوالب",
+   "question": "كم وثيقة على قالب نشر الوثائق ومو مؤرشفة؟",
+   "expect": {
+    "anyOf": [
+     {
+      "template": "نشر الوثائق",
+      "leaves": [
+       {
+        "field": "هل تريد ارشفة الوثيقة؟",
+        "operator": "not_equals",
+        "value": "نعم"
+       }
+      ],
+      "countOnly": true
+     },
+     {
+      "leaves": [
+       {
+        "field": "template",
+        "operator": "equals",
+        "value": "نشر الوثائق"
+       },
+       {
+        "field": "هل تريد ارشفة الوثيقة؟",
+        "operator": "not_equals",
+        "value": "نعم"
+       }
+      ],
+      "countOnly": true
+     }
+    ]
+   }
+  },
+  {
+   "id": "t-top-secret-card",
+   "group": "قوالب",
+   "question": "الوثائق اللي كرتها مجلد - سري للغاية",
+   "expect": {
+    "anyOf": [
+     {
+      "template": "مجلد - سري للغاية",
+      "absent": [
+       "filters"
+      ]
+     },
+     {
+      "leaves": [
+       {
+        "field": "template",
+        "operator": "equals",
+        "value": "مجلد - سري للغاية"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "t-unknown",
+   "group": "قوالب",
+   "question": "وثائق قالب العقود السنوية",
+   "expect": {
+    "operation": "clarify"
+   }
+  },
+  {
+   "id": "t-unknown-variant",
+   "group": "قوالب",
+   "question": "وثائق قالب المركز الوطني للوثائق و المحفوظات (احمر)",
+   "expect": {
+    "operation": "clarify"
+   }
+  },
+  {
+   "id": "t-which",
+   "group": "قوالب",
+   "question": "وش القوالب الموجودة عندنا؟",
+   "expect": {
+    "anyOf": [
+     {
+      "operation": "templates"
+     },
+     {
+      "operation": "schema"
+     }
+    ]
+   }
+  },
+  {
+   "id": "t-none-count",
+   "group": "قوالب",
+   "question": "كم وثيقة من غير قالب؟",
+   "expect": {
+    "filters": {
+     "field": "template",
+     "operator": "is_empty"
+    },
+    "countOnly": true
+   }
+  },
+  {
+   "id": "v-critical",
+   "group": "قيم حقول",
+   "question": "الطلبات ذات الأولوية الحرجة",
+   "expect": {
+    "leaves": [
+     {
+      "field": "الأولوية",
+      "operator": "equals",
+      "value": "حرجة"
+     }
+    ]
+   }
+  },
+  {
+   "id": "v-high-count",
+   "group": "قيم حقول",
+   "question": "كم طلب أولويته عالية؟",
+   "expect": {
+    "leaves": [
+     {
+      "field": "الأولوية",
+      "operator": "equals",
+      "value": "عالية"
+     }
+    ],
+    "countOnly": true
+   }
+  },
+  {
+   "id": "v-class-housing",
+   "group": "قيم حقول",
+   "question": "الوثائق اللي التصنيف الرئيسي حقها وثائق الإسكان",
+   "expect": {
+    "leaves": [
+     {
+      "field": "التصنيف الرئيسي للوثيقة*",
+      "operator": "equals",
+      "value": "وثائق الإسكان"
+     }
+    ]
+   }
+  },
+  {
+   "id": "v-class-safety",
+   "group": "قيم حقول",
+   "question": "كم وثيقة تصنيفها وثائق الأمن والسلامة؟",
+   "expect": {
+    "anyOf": [
+     {
+      "leaves": [
+       {
+        "field": "التصنيف الرئيسي للوثيقة*",
+        "operator": "equals",
+        "value": "وثائق الأمن والسلامة"
+       }
+      ],
+      "countOnly": true
+     },
+     {
+      "leaves": [
+       {
+        "field": "التصنيف الرئيسي للوثيقة*",
+        "operator": "equals",
+        "value": "وثائق الأمن والسلامة"
+       },
+       {
+        "field": "التصنيف الفرعي للوثيقة*",
+        "operator": "equals",
+        "value": "وثائق الأمن والسلامة"
+       }
+      ],
+      "countOnly": true
+     }
+    ]
+   }
+  },
+  {
+   "id": "v-top-secret",
+   "group": "قيم حقول",
+   "question": "اعرض الوثائق السرية للغاية",
+   "expect": {
+    "leaves": [
+     {
+      "field": "السرية",
+      "operator": "equals",
+      "value": "سري للغاية"
+     }
+    ]
+   }
+  },
+  {
+   "id": "v-public",
+   "group": "قيم حقول",
+   "question": "الوثائق العامة",
+   "expect": {
+    "anyOf": [
+     {
+      "leaves": [
+       {
+        "field": "السرية",
+        "operator": "equals",
+        "value": "عامة"
+       },
+       {
+        "field": "مدى سرية الوثيقة",
+        "operator": "equals",
+        "value": "وثيقة عامة"
+       }
+      ]
+     },
+     {
+      "leaves": [
+       {
+        "field": "السرية",
+        "operator": "equals",
+        "value": "عامة"
+       }
+      ]
+     },
+     {
+      "leaves": [
+       {
+        "field": "مدى سرية الوثيقة",
+        "operator": "equals",
+        "value": "وثيقة عامة"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "v-rejected",
+   "group": "قيم حقول",
+   "question": "وش المعاملات المرفوضة؟",
+   "expect": {
+    "anyOf": [
+     {
+      "leaves": [
+       {
+        "field": "حالة المعاملة",
+        "operator": "equals",
+        "value": "رفض / Rejected"
+       }
+      ]
+     },
+     {
+      "leaves": [
+       {
+        "field": "حالة المعاملة",
+        "operator": "equals",
+        "value": "رفض / Rejected"
+       },
+       {
+        "tag": "تم الرفض",
+        "operator": "has_tag"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "v-approved-month",
+   "group": "قيم حقول",
+   "question": "كم معاملة مقبولة هالشهر؟",
+   "expect": {
+    "leaves": [
+     {
+      "field": "حالة المعاملة",
+      "operator": "equals",
+      "value": "قبول / Approved"
+     },
+     {
+      "field": "created",
+      "operator": "in_period",
+      "period": {
+       "year": 2026,
+       "month": 12
+      }
+     }
+    ],
+    "countOnly": true
+   }
+  },
+  {
+   "id": "v-kept-dept",
+   "group": "قيم حقول",
+   "question": "الوثائق اللي حالتها الحفظ في الإدارة المختصة",
+   "expect": {
+    "leaves": [
+     {
+      "field": "حالة الوثيقة",
+      "operator": "equals",
+      "value": "الحفظ في الإدارة المختصة"
+     }
+    ]
+   }
+  },
+  {
+   "id": "v-action-transfer",
+   "group": "قيم حقول",
+   "question": "الوثائق اللي إجراء الوثيقة فيها ترحيل",
+   "expect": {
+    "leaves": [
+     {
+      "field": "اجراء الوثيقة",
+      "operator": "equals",
+      "value": "ترحيل"
+     }
+    ]
+   }
+  },
+  {
+   "id": "v-country",
+   "group": "قيم حقول",
+   "question": "طلبات التدريب اللي البلد المستضيفة فيها قطر",
+   "expect": {
+    "includes": [
+     {
+      "field": "البلد المستضيفة",
+      "operator": "equals",
+      "value": "قطر / Qatar"
+     }
+    ]
+   }
+  },
+  {
+   "id": "v-two-countries",
+   "group": "قيم حقول",
+   "question": "طلبات البلد المستضيفة فيها تركيا أو فرنسا",
+   "expect": {
+    "includes": [
+     {
+      "field": "البلد المستضيفة",
+      "operator": "equals",
+      "value": "تركيا / Türkiye"
+     },
+     {
+      "field": "البلد المستضيفة",
+      "operator": "equals",
+      "value": "فرنسا / France"
+     }
+    ]
+   }
+  },
+  {
+   "id": "v-course",
+   "group": "قيم حقول",
+   "question": "مين طلب دورة تدريب مكافحة الحرائق؟",
+   "expect": {
+    "includes": [
+     {
+      "field": "الدورة التدريبية",
+      "operator": "equals",
+      "value": "تدريب مكافحة الحرائق"
+     }
+    ]
+   }
+  },
+  {
+   "id": "v-employee",
+   "group": "قيم حقول",
+   "question": "وثائق الموظف أمجد",
+   "expect": {
+    "hasValue": "أمجد"
+   }
+  },
+  {
+   "id": "v-owner-dept",
+   "group": "قيم حقول",
+   "question": "الوثائق اللي الإدارة المالكة لها المشتريات",
+   "expect": {
+    "leaves": [
+     {
+      "field": "الإدارة المالكة للوثيقة",
+      "operator": "equals",
+      "value": "المشتريات"
+     }
+    ]
+   }
+  },
+  {
+   "id": "v-unknown-dept",
+   "group": "قيم حقول",
+   "question": "الوثائق اللي الإدارة المختصة فيها غير معروف",
+   "expect": {
+    "leaves": [
+     {
+      "field": "الإدارة المختصة",
+      "operator": "equals",
+      "value": "غير معروف"
+     }
+    ]
+   }
+  },
+  {
+   "id": "v-complaint",
+   "group": "قيم حقول",
+   "question": "طلبات نوعها شكوى",
+   "expect": {
+    "hasValue": "شكوى"
+   }
+  },
+  {
+   "id": "v-drafts",
+   "group": "قيم حقول",
+   "question": "وثائق مكان الاستلام فيها المسودات",
+   "expect": {
+    "leaves": [
+     {
+      "field": "مكان الاستلام",
+      "operator": "equals",
+      "value": "المسودات"
+     }
+    ]
+   }
+  },
+  {
+   "id": "v-legal",
+   "group": "قيم حقول",
+   "question": "كم وثيقة تخص الشؤون القانونية؟",
+   "expect": {
+    "hasValue": "الشؤون القانونية",
+    "countOnly": true
+   }
+  },
+  {
+   "id": "v-finance-or",
+   "group": "قيم حقول",
+   "question": "وثائق الإدارة المالية",
+   "expect": {
+    "hasValue": "المالية"
+   }
+  },
+  {
+   "id": "c-not-low",
+   "group": "شروط مركبة",
+   "question": "الطلبات اللي أولويتها مو منخفضة",
+   "expect": {
+    "leaves": [
+     {
+      "field": "الأولوية",
+      "operator": "not_equals",
+      "value": "منخفضة"
+     }
+    ]
+   }
+  },
+  {
+   "id": "c-secret-archived",
+   "group": "شروط مركبة",
+   "question": "الوثائق السرية المؤرشفة",
+   "expect": {
+    "anyOf": [
+     {
+      "leaves": [
+       {
+        "field": "السرية",
+        "operator": "equals",
+        "value": "سري"
+       },
+       {
+        "field": "مدى سرية الوثيقة",
+        "operator": "equals",
+        "value": "وثيقة سرية"
+       },
+       {
+        "field": "هل تريد ارشفة الوثيقة؟",
+        "operator": "equals",
+        "value": "نعم"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "c-tag-archived",
+   "group": "شروط مركبة",
+   "question": "الوثائق المؤرشفة اللي عليها وسم تم الإعتماد",
+   "expect": {
+    "leaves": [
+     {
+      "field": "هل تريد ارشفة الوثيقة؟",
+      "operator": "equals",
+      "value": "نعم"
+     },
+     {
+      "tag": "تم الإعتماد",
+      "operator": "has_tag"
+     }
+    ]
+   }
+  },
+  {
+   "id": "c-tags-or",
+   "group": "شروط مركبة",
+   "question": "وثائق عليها وسم تم الإعتماد أو وسم تم القبول",
+   "expect": {
+    "filters": {
+     "logic": "or",
+     "conditions": [
+      {
+       "tag": "تم الإعتماد",
+       "operator": "has_tag"
+      },
+      {
+       "tag": "تم القبول",
+       "operator": "has_tag"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "c-tag-and-not",
+   "group": "شروط مركبة",
+   "question": "وثائق عليها وسم تم المسح الضوئي وما عليها وسم تم التدقيق",
+   "expect": {
+    "leaves": [
+     {
+      "tag": "تم المسح الضوئي",
+      "operator": "has_tag"
+     },
+     {
+      "tag": "تم التدقيق",
+      "operator": "not_tag"
+     }
+    ]
+   }
+  },
+  {
+   "id": "c-pdf-archived-year",
+   "group": "شروط مركبة",
+   "question": "ملفات PDF المؤرشفة هالسنة",
+   "expect": {
+    "leaves": [
+     {
+      "field": "extension",
+      "operator": "equals",
+      "value": "pdf"
+     },
+     {
+      "field": "هل تريد ارشفة الوثيقة؟",
+      "operator": "equals",
+      "value": "نعم"
+     },
+     {
+      "field": "modified",
+      "operator": "in_period",
+      "period": {
+       "year": 2026
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "c-purchase-pdf-aug",
+   "group": "شروط مركبة",
+   "question": "كم وثيقة شراء PDF انضافت في أغسطس؟",
+   "expect": {
+    "anyOf": [
+     {
+      "template": "وثيقة شراء",
+      "leaves": [
+       {
+        "field": "extension",
+        "operator": "equals",
+        "value": "pdf"
+       },
+       {
+        "field": "created",
+        "operator": "in_period",
+        "period": {
+         "year": 2026,
+         "month": 8
+        }
+       }
+      ],
+      "countOnly": true
+     },
+     {
+      "leaves": [
+       {
+        "field": "template",
+        "operator": "equals",
+        "value": "وثيقة شراء"
+       },
+       {
+        "field": "extension",
+        "operator": "equals",
+        "value": "pdf"
+       },
+       {
+        "field": "created",
+        "operator": "in_period",
+        "period": {
+         "year": 2026,
+         "month": 8
+        }
+       }
+      ],
+      "countOnly": true
+     }
+    ]
+   }
+  },
+  {
+   "id": "c-center-in-progress",
+   "group": "شروط مركبة",
+   "question": "وثائق قالب المركز الوطني للوثائق و المحفوظات اللي لسه تحت الإجراء",
+   "expect": {
+    "anyOf": [
+     {
+      "template": "المركز الوطني للوثائق و المحفوظات",
+      "leaves": [
+       {
+        "field": "هل تريد ارشفة الوثيقة؟",
+        "operator": "equals",
+        "value": "تحت الإجراء"
+       }
+      ]
+     },
+     {
+      "leaves": [
+       {
+        "field": "template",
+        "operator": "equals",
+        "value": "المركز الوطني للوثائق و المحفوظات"
+       },
+       {
+        "field": "هل تريد ارشفة الوثيقة؟",
+        "operator": "equals",
+        "value": "تحت الإجراء"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "c-housing-archived-range",
+   "group": "شروط مركبة",
+   "question": "وثائق الإسكان المؤرشفة من شهر 6 إلى شهر 12",
+   "expect": {
+    "includes": [
+     {
+      "field": "التصنيف الرئيسي للوثيقة*",
+      "operator": "equals",
+      "value": "وثائق الإسكان"
+     },
+     {
+      "field": "هل تريد ارشفة الوثيقة؟",
+      "operator": "equals",
+      "value": "نعم"
+     },
+     {
+      "field": "modified",
+      "operator": "from_period",
+      "period": {
+       "year": 2026,
+       "month": 6
+      }
+     },
+     {
+      "field": "modified",
+      "operator": "through_period",
+      "period": {
+       "year": 2026,
+       "month": 12
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "c-pages-gt",
+   "group": "شروط مركبة",
+   "question": "الوثائق اللي عدد صفحاتها أكثر من 10",
+   "expect": {
+    "anyOf": [
+     {
+      "leaves": [
+       {
+        "field": "pageCount",
+        "operator": "greater_than",
+        "value": "10"
+       }
+      ]
+     },
+     {
+      "leaves": [
+       {
+        "field": "عدد الصفحات",
+        "operator": "greater_than",
+        "value": "10"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "c-pages-lt-tpl",
+   "group": "شروط مركبة",
+   "question": "وثائق قالب القرار اللي أقل من 3 صفحات",
+   "expect": {
+    "anyOf": [
+     {
+      "anyOf": [
+       {
+        "template": "القرار",
+        "leaves": [
+         {
+          "field": "pageCount",
+          "operator": "less_than",
+          "value": "3"
+         }
+        ]
+       },
+       {
+        "leaves": [
+         {
+          "field": "template",
+          "operator": "equals",
+          "value": "القرار"
+         },
+         {
+          "field": "pageCount",
+          "operator": "less_than",
+          "value": "3"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "anyOf": [
+       {
+        "template": "القرار",
+        "leaves": [
+         {
+          "field": "عدد الصفحات",
+          "operator": "less_than",
+          "value": "3"
+         }
+        ]
+       },
+       {
+        "leaves": [
+         {
+          "field": "template",
+          "operator": "equals",
+          "value": "القرار"
+         },
+         {
+          "field": "عدد الصفحات",
+          "operator": "less_than",
+          "value": "3"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "c-pages-between",
+   "group": "شروط مركبة",
+   "question": "الوثائق اللي بين 5 و 20 صفحة",
+   "expect": {
+    "anyOf": [
+     {
+      "leaves": [
+       {
+        "field": "pageCount",
+        "operator": "between",
+        "value": "5",
+        "upper": "20"
+       }
+      ]
+     },
+     {
+      "leaves": [
+       {
+        "field": "عدد الصفحات",
+        "operator": "between",
+        "value": "5",
+        "upper": "20"
+       }
+      ]
+     },
+     {
+      "leaves": [
+       {
+        "field": "pageCount",
+        "operator": "greater_or_equal",
+        "value": "5"
+       },
+       {
+        "field": "pageCount",
+        "operator": "less_or_equal",
+        "value": "20"
+       }
+      ]
+     },
+     {
+      "leaves": [
+       {
+        "field": "عدد الصفحات",
+        "operator": "greater_or_equal",
+        "value": "5"
+       },
+       {
+        "field": "عدد الصفحات",
+        "operator": "less_or_equal",
+        "value": "20"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "c-critical-or-high",
+   "group": "شروط مركبة",
+   "question": "الطلبات الحرجة أو العالية الأولوية",
+   "expect": {
+    "includes": [
+     {
+      "field": "الأولوية",
+      "operator": "equals",
+      "value": "حرجة"
+     },
+     {
+      "field": "الأولوية",
+      "operator": "equals",
+      "value": "عالية"
+     }
+    ]
+   }
+  },
+  {
+   "id": "c-critical-month",
+   "group": "شروط مركبة",
+   "question": "كم طلب أولويته حرجة اتعمل الشهر ده؟",
+   "expect": {
+    "leaves": [
+     {
+      "field": "الأولوية",
+      "operator": "equals",
+      "value": "حرجة"
+     },
+     {
+      "field": "created",
+      "operator": "in_period",
+      "period": {
+       "year": 2026,
+       "month": 12
+      }
+     }
+    ],
+    "countOnly": true
+   }
+  },
+  {
+   "id": "c-owner-hr-archived",
+   "group": "شروط مركبة",
+   "question": "الوثائق المؤرشفة اللي الإدارة المالكة لها الموارد البشرية",
+   "expect": {
+    "leaves": [
+     {
+      "field": "هل تريد ارشفة الوثيقة؟",
+      "operator": "equals",
+      "value": "نعم"
+     },
+     {
+      "field": "الإدارة المالكة للوثيقة",
+      "operator": "equals",
+      "value": "الموارد البشرية"
+     }
+    ]
+   }
+  },
+  {
+   "id": "c-empty-field",
+   "group": "شروط مركبة",
+   "question": "الوثائق اللي حقل حالة الوثيقة فيها فاضي",
+   "expect": {
+    "anyOf": [
+     {
+      "leaves": [
+       {
+        "field": "حالة الوثيقة",
+        "operator": "is_empty"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "d-yesterday",
+   "group": "تواريخ",
+   "question": "وش الوثائق اللي انضافت البارحة؟",
+   "expect": {
+    "leaves": [
+     {
+      "field": "created",
+      "operator": "in_period",
+      "period": {
+       "year": 2026,
+       "month": 12,
+       "day": 29
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "d-modified-week",
+   "group": "تواريخ",
+   "question": "وش الوثائق اللي انعدلت هالأسبوع؟",
+   "expect": {
+    "leaves": [
+     {
+      "field": "modified",
+      "operator": "from_period",
+      "period": {
+       "year": 2026,
+       "month": 12,
+       "day": 27
+      }
+     },
+     {
+      "field": "modified",
+      "operator": "before_period",
+      "period": {
+       "year": 2027,
+       "month": 1,
+       "day": 3
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "d-last-7",
+   "group": "تواريخ",
+   "question": "الوثائق المنشأة آخر 7 أيام",
+   "expect": {
+    "bound": [
+     "created",
+     [
+      "2026-12-23",
+      "2026-12-24"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "d-q2",
+   "group": "تواريخ",
+   "question": "الوثائق اللي انضافت في الربع الثاني",
+   "expect": {
+    "leaves": [
+     {
+      "field": "created",
+      "operator": "from_period",
+      "period": {
+       "year": 2026,
+       "month": 4
+      }
+     },
+     {
+      "field": "created",
+      "operator": "through_period",
+      "period": {
+       "year": 2026,
+       "month": 6
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "d-day-name",
+   "group": "تواريخ",
+   "question": "وثائق أنشئت يوم 15 ديسمبر",
+   "expect": {
+    "leaves": [
+     {
+      "field": "created",
+      "operator": "in_period",
+      "period": {
+       "year": 2026,
+       "month": 12,
+       "day": 15
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "d-range",
+   "group": "تواريخ",
+   "question": "الوثائق المنشأة من 1/10/2026 إلى 15/10/2026",
+   "expect": {
+    "anyOf": [
+     {
+      "leaves": [
+       {
+        "field": "created",
+        "operator": "between",
+        "value": "2026-10-01",
+        "upper": "2026-10-15"
+       }
+      ]
+     },
+     {
+      "leaves": [
+       {
+        "field": "created",
+        "operator": "date_between",
+        "value": "2026-10-01",
+        "upper": "2026-10-15"
+       }
+      ]
+     },
+     {
+      "leaves": [
+       {
+        "field": "created",
+        "operator": "from_period",
+        "period": {
+         "year": 2026,
+         "month": 10,
+         "day": 1
+        }
+       },
+       {
+        "field": "created",
+        "operator": "through_period",
+        "period": {
+         "year": 2026,
+         "month": 10,
+         "day": 15
+        }
+       }
+      ]
+     },
+     {
+      "leaves": [
+       {
+        "field": "created",
+        "operator": "greater_or_equal",
+        "value": "2026-10-01"
+       },
+       {
+        "field": "created",
+        "operator": "less_or_equal",
+        "value": "2026-10-15"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "d-transaction-day",
+   "group": "تواريخ",
+   "question": "الوثائق اللي تاريخ المعاملة فيها 30/12/2026",
+   "expect": {
+    "bound": [
+     "تاريخ المعاملة - م*",
+     [
+      "2026-12-30"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "d-center-until",
+   "group": "تواريخ",
+   "question": "الوثائق اللي حفظها في المركز لغاية 2037",
+   "expect": {
+    "anyOf": [
+     {
+      "leaves": [
+       {
+        "field": "حفظ في المركز لغاية - م",
+        "operator": "in_period",
+        "period": {
+         "year": 2037
+        }
+       }
+      ]
+     },
+     {
+      "leaves": [
+       {
+        "field": "حفظ في المركز لغاية - م",
+        "operator": "through_period",
+        "period": {
+         "year": 2037
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "d-dept-next-year",
+   "group": "تواريخ",
+   "question": "الوثائق اللي ينتهي حفظها في الإدارة السنة الجاية",
+   "expect": {
+    "leaves": [
+     {
+      "field": "حفظ في الادارة لغاية - م",
+      "operator": "in_period",
+      "period": {
+       "year": 2027
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "d-hijri",
+   "group": "تواريخ",
+   "question": "كم وثيقة انضافت في رجب 1448؟",
+   "expect": {
+    "bound": [
+     "created",
+     [
+      "2026-12-10"
+     ]
+    ],
+    "countOnly": true
+   }
+  },
+  {
+   "id": "d-today-count",
+   "group": "تواريخ",
+   "question": "كم وثيقة انضافت اليوم؟",
+   "expect": {
+    "leaves": [
+     {
+      "field": "created",
+      "operator": "in_period",
+      "period": {
+       "year": 2026,
+       "month": 12,
+       "day": 30
+      }
+     }
+    ],
+    "countOnly": true
+   }
+  },
+  {
+   "id": "d-last-year",
+   "group": "تواريخ",
+   "question": "الوثائق اللي انضافت السنة اللي فاتت",
+   "expect": {
+    "leaves": [
+     {
+      "field": "created",
+      "operator": "in_period",
+      "period": {
+       "year": 2025
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "d-leave-october",
+   "group": "تواريخ",
+   "question": "طلبات الإجازة اللي تاريخ بداية الإجازة فيها في أكتوبر 2026",
+   "expect": {
+    "includes": [
+     {
+      "field": "تاريخ بداية الإجازة",
+      "operator": "in_period",
+      "period": {
+       "year": 2026,
+       "month": 10
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "d-untouched",
+   "group": "تواريخ",
+   "question": "وثائق ما تعدلت من 6 شهور",
+   "expect": {
+    "anyOf": [
+     {
+      "leaves": [
+       {
+        "field": "modified",
+        "operator": "before_period",
+        "period": {
+         "year": 2026,
+         "month": 6,
+         "day": 30
+        }
+       }
+      ]
+     },
+     {
+      "leaves": [
+       {
+        "field": "modified",
+        "operator": "less_than",
+        "value": "2026-06-30"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "d-before-oct",
+   "group": "تواريخ",
+   "question": "الوثائق اللي انضافت قبل شهر 10",
+   "expect": {
+    "leaves": [
+     {
+      "field": "created",
+      "operator": "before_period",
+      "period": {
+       "year": 2026,
+       "month": 10
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "d-before-yesterday",
+   "group": "تواريخ",
+   "question": "وش انضاف أول أمس؟",
+   "expect": {
+    "leaves": [
+     {
+      "field": "created",
+      "operator": "in_period",
+      "period": {
+       "year": 2026,
+       "month": 12,
+       "day": 28
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "d-next-delivery",
+   "group": "تواريخ",
+   "question": "الوثائق اللي موعد التسليم فيها بكرة",
+   "expect": {
+    "anyOf": [
+     {
+      "bound": [
+       "موعد_التسليم",
+       [
+        "2026-12-31"
+       ]
+      ]
+     },
+     {
+      "bound": [
+       "موعد تسليم الوثيقة",
+       [
+        "2026-12-31"
+       ]
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "g-owner",
+   "group": "توزيع",
+   "question": "عدد الوثائق حسب الإدارة المالكة للوثيقة",
+   "expect": {
+    "operation": "group",
+    "group": [
+     [
+      "الإدارة المالكة للوثيقة",
+      null
+     ]
+    ],
+    "absent": [
+     "filters",
+     "template"
+    ]
+   }
+  },
+  {
+   "id": "g-priority",
+   "group": "توزيع",
+   "question": "توزيع الطلبات حسب الأولوية",
+   "expect": {
+    "operation": "group",
+    "group": [
+     [
+      "الأولوية",
+      null
+     ]
+    ],
+    "absent": [
+     "filters",
+     "template"
+    ]
+   }
+  },
+  {
+   "id": "g-status",
+   "group": "توزيع",
+   "question": "كم وثيقة لكل حالة وثيقة؟",
+   "expect": {
+    "operation": "group",
+    "group": [
+     [
+      "حالة الوثيقة",
+      null
+     ]
+    ],
+    "absent": [
+     "filters",
+     "template"
+    ]
+   }
+  },
+  {
+   "id": "g-creator",
+   "group": "توزيع",
+   "question": "عدد الوثائق حسب المنشئ",
+   "expect": {
+    "operation": "group",
+    "group": [
+     [
+      "creator",
+      null
+     ]
+    ],
+    "absent": [
+     "filters",
+     "template"
+    ]
+   }
+  },
+  {
+   "id": "g-top-creator",
+   "group": "توزيع",
+   "question": "مين أكثر واحد رفع وثائق؟",
+   "expect": {
+    "operation": "group",
+    "group": [
+     [
+      "creator",
+      null
+     ]
+    ],
+    "absent": [
+     "filters",
+     "template"
+    ]
+   }
+  },
+  {
+   "id": "g-top-template",
+   "group": "توزيع",
+   "question": "وش أكثر قالب مستخدم؟",
+   "expect": {
+    "operation": "group",
+    "group": [
+     [
+      "template",
+      null
+     ]
+    ],
+    "absent": [
+     "filters"
+    ]
+   }
+  },
+  {
+   "id": "g-daily-week",
+   "group": "توزيع",
+   "question": "كم وثيقة انضافت كل يوم هالأسبوع؟",
+   "expect": {
+    "operation": "group",
+    "group": [
+     [
+      "created",
+      "day"
+     ]
+    ],
+    "leaves": [
+     {
+      "field": "created",
+      "operator": "from_period",
+      "period": {
+       "year": 2026,
+       "month": 12,
+       "day": 27
+      }
+     },
+     {
+      "field": "created",
+      "operator": "before_period",
+      "period": {
+       "year": 2027,
+       "month": 1,
+       "day": 3
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "g-compare",
+   "group": "توزيع",
+   "question": "قارن بين عدد الوثائق اللي انضافت في نوفمبر وديسمبر",
+   "expect": {
+    "anyOf": [
+     {
+      "operation": "group",
+      "group": [
+       [
+        "created",
+        "month"
+       ]
+      ],
+      "includes": [
+       {
+        "field": "created",
+        "operator": "in_period",
+        "period": {
+         "year": 2026,
+         "month": 11
+        }
+       },
+       {
+        "field": "created",
+        "operator": "in_period",
+        "period": {
+         "year": 2026,
+         "month": 12
+        }
+       }
+      ]
+     },
+     {
+      "operation": "group",
+      "group": [
+       [
+        "created",
+        "month"
+       ]
+      ],
+      "bound": [
+       "created",
+       [
+        "2026-11-01"
+       ]
+      ]
+     },
+     {
+      "each": [
+       {
+        "leaves": [
+         {
+          "field": "created",
+          "operator": "in_period",
+          "period": {
+           "year": 2026,
+           "month": 11
+          }
+         }
+        ]
+       },
+       {
+        "leaves": [
+         {
+          "field": "created",
+          "operator": "in_period",
+          "period": {
+           "year": 2026,
+           "month": 12
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "g-sum-days",
+   "group": "توزيع",
+   "question": "إجمالي عدد أيام الإجازة",
+   "expect": {
+    "metric": [
+     "sum",
+     "عدد أيام الإجازة"
+    ]
+   }
+  },
+  {
+   "id": "g-avg-days",
+   "group": "توزيع",
+   "question": "متوسط عدد أيام الإجازة",
+   "expect": {
+    "metric": [
+     "average",
+     "عدد أيام الإجازة"
+    ]
+   }
+  },
+  {
+   "id": "g-class",
+   "group": "توزيع",
+   "question": "كم وثيقة لكل تصنيف رئيسي؟",
+   "expect": {
+    "operation": "group",
+    "group": [
+     [
+      "التصنيف الرئيسي للوثيقة*",
+      null
+     ]
+    ],
+    "absent": [
+     "filters",
+     "template"
+    ]
+   }
+  },
+  {
+   "id": "g-archived-dept",
+   "group": "توزيع",
+   "question": "عدد الوثائق المؤرشفة حسب الإدارة المالكة للوثيقة",
+   "expect": {
+    "operation": "group",
+    "group": [
+     [
+      "الإدارة المالكة للوثيقة",
+      null
+     ]
+    ],
+    "leaves": [
+     {
+      "field": "هل تريد ارشفة الوثيقة؟",
+      "operator": "equals",
+      "value": "نعم"
+     }
+    ]
+   }
+  },
+  {
+   "id": "g-filetype",
+   "group": "توزيع",
+   "question": "عدد الوثائق حسب نوع الملف",
+   "expect": {
+    "operation": "clarify"
+   }
+  },
+  {
+   "id": "l-last5",
+   "group": "ترتيب",
+   "question": "آخر 5 وثائق انضافت",
+   "expect": {
+    "anyOf": [
+     {
+      "operation": "latest_created",
+      "limit": 5
+     },
+     {
+      "operation": "search",
+      "sort": "creationTime desc",
+      "limit": 5
+     }
+    ]
+   }
+  },
+  {
+   "id": "l-last-modified",
+   "group": "ترتيب",
+   "question": "وش آخر وثيقة اتعدلت؟",
+   "expect": {
+    "anyOf": [
+     {
+      "operation": "latest_modified",
+      "limit": 1
+     },
+     {
+      "operation": "search",
+      "sort": "lastModifiedTime desc",
+      "limit": 1
+     }
+    ]
+   }
+  },
+  {
+   "id": "l-oldest3",
+   "group": "ترتيب",
+   "question": "أقدم 3 وثائق في المستودع",
+   "expect": {
+    "sort": "creationTime asc",
+    "limit": 3
+   }
+  },
+  {
+   "id": "l-last10-archived",
+   "group": "ترتيب",
+   "question": "آخر 10 وثائق مؤرشفة",
+   "expect": {
+    "anyOf": [
+     {
+      "operation": "latest_modified",
+      "limit": 10,
+      "leaves": [
+       {
+        "field": "هل تريد ارشفة الوثيقة؟",
+        "operator": "equals",
+        "value": "نعم"
+       }
+      ]
+     },
+     {
+      "operation": "search",
+      "sort": "lastModifiedTime desc",
+      "limit": 10,
+      "leaves": [
+       {
+        "field": "هل تريد ارشفة الوثيقة؟",
+        "operator": "equals",
+        "value": "نعم"
+       }
+      ]
+     },
+     {
+      "operation": "latest_created",
+      "limit": 10,
+      "leaves": [
+       {
+        "field": "هل تريد ارشفة الوثيقة؟",
+        "operator": "equals",
+        "value": "نعم"
+       }
+      ]
+     },
+     {
+      "operation": "search",
+      "sort": "creationTime desc",
+      "limit": 10,
+      "leaves": [
+       {
+        "field": "هل تريد ارشفة الوثيقة؟",
+        "operator": "equals",
+        "value": "نعم"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "l-most-pages",
+   "group": "ترتيب",
+   "question": "وش الوثيقة اللي فيها أكثر صفحات؟",
+   "expect": {
+    "anyOf": [
+     {
+      "sortField": "pageCount",
+      "sortDirection": "desc",
+      "limit": 1
+     },
+     {
+      "sortField": "عدد الصفحات",
+      "sortDirection": "desc",
+      "limit": 1
+     }
+    ]
+   }
+  },
+  {
+   "id": "l-decisions-oldest",
+   "group": "ترتيب",
+   "question": "رتب لي وثائق قالب القرار من الأقدم للأحدث",
+   "expect": {
+    "template": "القرار",
+    "sort": "creationTime asc"
+   }
+  },
+  {
+   "id": "n-transaction",
+   "group": "أرقام وأسماء",
+   "question": "المعاملة رقم 111",
+   "expect": {
+    "hasValue": "111"
+   }
+  },
+  {
+   "id": "n-entry",
+   "group": "أرقام وأسماء",
+   "question": "اعرض الوثيقة رقم 1997",
+   "expect": {
+    "anyOf": [
+     {
+      "entryIds": [
+       1997
+      ]
+     },
+     {
+      "leaves": [
+       {
+        "field": "entryId",
+        "operator": "equals",
+        "value": "1997"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "n-request",
+   "group": "أرقام وأسماء",
+   "question": "الطلب رقم 100224",
+   "expect": {
+    "hasValue": "100224"
+   }
+  },
+  {
+   "id": "n-name-contains",
+   "group": "أرقام وأسماء",
+   "question": "الوثائق اللي اسمها فيه كلمة عقد",
+   "expect": {
+    "anyOf": [
+     {
+      "leaves": [
+       {
+        "field": "name",
+        "operator": "contains",
+        "value": "عقد"
+       }
+      ]
+     },
+     {
+      "name": "عقد"
+     }
+    ]
+   }
+  },
+  {
+   "id": "n-creator",
+   "group": "أرقام وأسماء",
+   "question": "الوثائق اللي أنشأها admin",
+   "expect": {
+    "leaves": [
+     {
+      "field": "creator",
+      "operator": "equals",
+      "value": "admin"
+     }
+    ]
+   }
+  },
+  {
+   "id": "n-creator-month",
+   "group": "أرقام وأسماء",
+   "question": "كم وثيقة رفعها admin الشهر الماضي؟",
+   "expect": {
+    "leaves": [
+     {
+      "field": "creator",
+      "operator": "equals",
+      "value": "admin"
+     },
+     {
+      "field": "created",
+      "operator": "in_period",
+      "period": {
+       "year": 2026,
+       "month": 11
+      }
+     }
+    ],
+    "countOnly": true
+   }
+  },
+  {
+   "id": "n-employee-number",
+   "group": "أرقام وأسماء",
+   "question": "الموظف اللي رقمه 103336",
+   "expect": {
+    "hasValue": "103336"
+   }
+  },
+  {
+   "id": "n-circular-bank",
+   "group": "أرقام وأسماء",
+   "question": "تعاميم البنك المركزي السعودي",
+   "expect": {
+    "hasValue": "البنك المركزي السعودي"
+   }
+  },
+  {
+   "id": "n-shelf",
+   "group": "أرقام وأسماء",
+   "question": "الوثائق اللي موقع الوثيقة فيها 12-54-89",
+   "expect": {
+    "hasValue": "12-54-89"
+   }
+  },
+  {
+   "id": "n-supplier",
+   "group": "أرقام وأسماء",
+   "question": "فواتير المورد amir",
+   "expect": {
+    "hasValue": "amir"
+   }
+  },
+  {
+   "id": "f-inbox-today",
+   "group": "مجلدات",
+   "question": "كم وثيقة انضافت في مجلد الوارد اليوم؟",
+   "expect": {
+    "leaves": [
+     {
+      "field": "created",
+      "operator": "in_period",
+      "period": {
+       "year": 2026,
+       "month": 12,
+       "day": 30
+      }
+     }
+    ],
+    "folderName": "الوارد",
+    "countOnly": true
+   }
+  },
+  {
+   "id": "f-pdf-subtree",
+   "group": "مجلدات",
+   "question": "ملفات PDF داخل فولدر الوارد وما تحته",
+   "expect": {
+    "leaves": [
+     {
+      "field": "extension",
+      "operator": "equals",
+      "value": "pdf"
+     }
+    ],
+    "folderName": "الوارد",
+    "includeSubfolders": true
+   }
+  },
+  {
+   "id": "f-contents",
+   "group": "مجلدات",
+   "question": "وش موجود في مجلد طلبات قيد الاعتماد؟",
+   "expect": {
+    "folderName": "طلبات قيد الاعتماد",
+    "absent": [
+     "filters",
+     "template"
+    ]
+   }
+  },
+  {
+   "id": "f-decisions",
+   "group": "مجلدات",
+   "question": "وثائق قالب القرار الموجودة في مجلد الوارد",
+   "expect": {
+    "template": "القرار",
+    "folderName": "الوارد",
+    "absent": [
+     "filters"
+    ]
+   }
+  },
+  {
+   "id": "u-opened",
+   "group": "خارج المتاح",
+   "question": "مين فتح الوثيقة رقم 1997؟",
+   "expect": {
+    "operation": "clarify"
+   }
+  },
+  {
+   "id": "u-printed",
+   "group": "خارج المتاح",
+   "question": "مين طبع وثائق قالب القرار الأسبوع الماضي؟",
+   "expect": {
+    "operation": "clarify"
+   }
+  },
+  {
+   "id": "u-modified-by",
+   "group": "خارج المتاح",
+   "question": "الوثائق اللي عدلها أمير",
+   "expect": {
+    "operation": "clarify"
+   }
+  },
+  {
+   "id": "u-checked-out",
+   "group": "خارج المتاح",
+   "question": "وش الوثائق المحجوزة حاليًا؟",
+   "expect": {
+    "operation": "clarify"
+   }
+  },
+  {
+   "id": "u-largest",
+   "group": "خارج المتاح",
+   "question": "وش أكبر الملفات حجمًا؟",
+   "expect": {
+    "operation": "clarify"
+   }
+  },
+  {
+   "id": "u-size",
+   "group": "خارج المتاح",
+   "question": "الملفات اللي حجمها أكبر من 10 ميجا",
+   "expect": {
+    "operation": "clarify"
+   }
+  },
+  {
+   "id": "u-unsigned",
+   "group": "خارج المتاح",
+   "question": "الوثائق غير الموقعة رقميًا",
+   "expect": {
+    "operation": "clarify"
+   }
+  },
+  {
+   "id": "u-versions",
+   "group": "خارج المتاح",
+   "question": "الوثائق اللي لها أكثر من نسخة",
+   "expect": {
+    "operation": "clarify"
+   }
+  },
+  {
+   "id": "u-permissions",
+   "group": "خارج المتاح",
+   "question": "مين يقدر يفتح مجلد الوارد؟",
+   "expect": {
+    "operation": "clarify"
+   }
+  },
+  {
+   "id": "u-workflow",
+   "group": "خارج المتاح",
+   "question": "المعاملات متوقفة عند مين الحين؟",
+   "expect": {
+    "operation": "clarify"
+   }
+  },
+  {
+   "id": "u-weather",
+   "group": "خارج المتاح",
+   "question": "وش حالة الطقس في الرياض اليوم؟",
+   "expect": {
+    "operation": "clarify"
+   }
+  },
+  {
+   "id": "u-delete",
+   "group": "خارج المتاح",
+   "question": "احذف الوثيقة رقم 1997",
+   "expect": {
+    "operation": "clarify"
+   }
+  },
+  {
+   "id": "u-duplicates",
+   "group": "خارج المتاح",
+   "question": "هل فيه وثائق مكررة؟",
+   "expect": {
+    "operation": "clarify"
+   }
+  },
+  {
+   "id": "h-archived-december",
+   "group": "متابعة",
+   "question": "كم منها في ديسمبر؟",
+   "expect": {
+    "includes": [
+     {
+      "field": "modified",
+      "operator": "in_period",
+      "period": {
+       "year": 2026,
+       "month": 12
+      }
+     }
+    ],
+    "countOnly": true
+   },
+   "history": [
+    {
+     "role": "user",
+     "text": "اعرض الوثائق المؤرشفة"
+    },
+    {
+     "role": "assistant",
+     "text": "عدد النتائج: 29 وثيقة.\nمعيار البحث: هل تريد ارشفة الوثيقة؟ يساوي نعم"
+    }
+   ]
+  },
+  {
+   "id": "h-decisions-last-month",
+   "group": "متابعة",
+   "question": "طيب اللي انضافت الشهر الماضي بس",
+   "expect": {
+    "template": "القرار",
+    "leaves": [
+     {
+      "field": "created",
+      "operator": "in_period",
+      "period": {
+       "year": 2026,
+       "month": 11
+      }
+     }
+    ]
+   },
+   "history": [
+    {
+     "role": "user",
+     "text": "وثائق قالب القرار"
+    },
+    {
+     "role": "assistant",
+     "text": "عدد النتائج: 12 وثيقة.\nمعيار البحث: القالب: القرار"
+    }
+   ]
+  },
+  {
+   "id": "h-word-after-pdf",
+   "group": "متابعة",
+   "question": "والوورد؟",
+   "expect": {
+    "leaves": [
+     {
+      "field": "extension",
+      "operator": "equals",
+      "value": "doc"
+     },
+     {
+      "field": "extension",
+      "operator": "equals",
+      "value": "docx"
+     }
+    ]
+   },
+   "history": [
+    {
+     "role": "user",
+     "text": "كم ملف PDF عندنا؟"
+    },
+    {
+     "role": "assistant",
+     "text": "العدد: 210 وثيقة.\nمعيار البحث: نوع الملف يساوي pdf"
+    }
+   ]
+  },
+  {
+   "id": "h-new-topic",
+   "group": "متابعة",
+   "question": "كم وثيقة في المستودع كله؟",
+   "expect": {
+    "countOnly": true,
+    "absent": [
+     "filters",
+     "template",
+     "folderName",
+     "entryIds"
+    ]
+   },
+   "history": [
+    {
+     "role": "user",
+     "text": "وثائق قالب القرار"
+    },
+    {
+     "role": "assistant",
+     "text": "عدد النتائج: 12 وثيقة."
+    }
+   ]
+  },
+  {
+   "id": "k-archived-or-not",
+   "group": "سؤالين في سؤال",
+   "question": "كم وثيقة مؤرشفة وكم وثيقة مو مؤرشفة؟",
+   "expect": {
+    "each": [
+     {
+      "leaves": [
+       {
+        "field": "هل تريد ارشفة الوثيقة؟",
+        "operator": "equals",
+        "value": "نعم"
+       }
+      ],
+      "countOnly": true
+     },
+     {
+      "leaves": [
+       {
+        "field": "هل تريد ارشفة الوثيقة؟",
+        "operator": "not_equals",
+        "value": "نعم"
+       }
+      ],
+      "countOnly": true
+     }
+    ]
+   }
+  },
+  {
+   "id": "k-high-critical",
+   "group": "سؤالين في سؤال",
+   "question": "كم طلب أولويته عالية وكم طلب أولويته حرجة؟",
+   "expect": {
+    "each": [
+     {
+      "leaves": [
+       {
+        "field": "الأولوية",
+        "operator": "equals",
+        "value": "عالية"
+       }
+      ],
+      "countOnly": true
+     },
+     {
+      "leaves": [
+       {
+        "field": "الأولوية",
+        "operator": "equals",
+        "value": "حرجة"
+       }
+      ],
+      "countOnly": true
+     }
+    ]
+   }
+  },
+  {
+   "id": "k-pdf-word",
+   "group": "سؤالين في سؤال",
+   "question": "كم ملف PDF وكم ملف وورد عندنا؟",
+   "expect": {
+    "each": [
+     {
+      "leaves": [
+       {
+        "field": "extension",
+        "operator": "equals",
+        "value": "pdf"
+       }
+      ],
+      "countOnly": true
+     },
+     {
+      "hasValue": "doc",
+      "countOnly": true
+     }
+    ]
+   }
+  },
+  {
+   "id": "k-decisions-circulars",
+   "group": "سؤالين في سؤال",
+   "question": "عدد القرارات وعدد التعاميم هالسنة",
+   "expect": {
+    "each": [
+     {
+      "includes": [
+       {
+        "field": "created",
+        "operator": "in_period",
+        "period": {
+         "year": 2026
+        }
+       }
+      ],
+      "hasValue": "القرار",
+      "countOnly": true
+     },
+     {
+      "includes": [
+       {
+        "field": "created",
+        "operator": "in_period",
+        "period": {
+         "year": 2026
+        }
+       }
+      ],
+      "hasValue": "التعميم",
+      "countOnly": true
+     }
+    ]
+   }
+  },
+  {
+   "id": "k-added-modified",
+   "group": "سؤالين في سؤال",
+   "question": "كم وثيقة انضافت أمس وكم وثيقة تعدلت أمس؟",
+   "expect": {
+    "each": [
+     {
+      "leaves": [
+       {
+        "field": "created",
+        "operator": "in_period",
+        "period": {
+         "year": 2026,
+         "month": 12,
+         "day": 29
+        }
+       }
+      ],
+      "countOnly": true
+     },
+     {
+      "leaves": [
+       {
+        "field": "modified",
+        "operator": "in_period",
+        "period": {
+         "year": 2026,
+         "month": 12,
+         "day": 29
+        }
+       }
+      ],
+      "countOnly": true
+     }
+    ]
+   }
+  },
+  {
+   "id": "k-approved-rejected",
+   "group": "سؤالين في سؤال",
+   "question": "كم معاملة مقبولة وكم معاملة مرفوضة؟",
+   "expect": {
+    "each": [
+     {
+      "leaves": [
+       {
+        "field": "حالة المعاملة",
+        "operator": "equals",
+        "value": "قبول / Approved"
+       }
+      ],
+      "countOnly": true
+     },
+     {
+      "leaves": [
+       {
+        "field": "حالة المعاملة",
+        "operator": "equals",
+        "value": "رفض / Rejected"
+       }
+      ],
+      "countOnly": true
+     }
+    ]
+   }
+  }
+ ]
+}

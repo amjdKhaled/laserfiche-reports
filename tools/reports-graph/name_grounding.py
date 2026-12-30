@@ -34,7 +34,8 @@ def mentioned_name(question, catalog):
         match = pattern.search(question.strip())
         if not match:
             continue
-        name = match.group("name").strip().strip(_QUOTE_OPEN + _QUOTE_CLOSE).strip()
+        # «في اسمها كلمة تقرير» looks for «تقرير» (2026-12-31).
+        name = re.sub(r"^(?:كلمة|كلمه|لفظ|عبارة|عباره|the\s+word)\s+(?=\S)", "", match.group("name").strip()).strip(_QUOTE_OPEN + _QUOTE_CLOSE).strip()
         key = normalize_arabic(name)
         catalog_names = {normalize_arabic(n) for n in catalog.get("templates") or []} | \
                         {normalize_arabic(t.get("name") or "") for t in catalog.get("tags") or []}
@@ -61,6 +62,15 @@ def ground_entry_name(plan, question, catalog):
     if name is None:
         return plan
     leaf = {"field": "name", "operator": "contains", "value": name}
+    # «هات الوثيقة 2100» too: searched as a name before (2026-12-31).
+    number = re.fullmatch(r"رقم\s+(\d{1,10})", normalize_arabic(name).strip()) or (
+        re.search(r"(?<!\w)(?:ال)?(?:وثيقه|مستند|document)\s+" + re.escape(name) + r"(?!\w)", normalize_arabic(question).lower()) and re.fullmatch(r"(\d{1,10})", name.strip()))
+    if number:
+        # «اعرض الوثيقة رقم 1997» is the document's own number: a right plan was replaced by a search for the name
+        # «رقم 1997» (2026-12-30).
+        leaf = {"field": "entryId", "operator": "equals", "value": number.group(1)}
+        if plan.get("entryIds"):
+            return plan
     dates = _dates_only(plan.get("filters"))
     filters = leaf if dates is None else {"logic": "and", "conditions": [dates, leaf]}
     if filters == plan.get("filters"):

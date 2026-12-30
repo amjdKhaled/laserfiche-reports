@@ -94,7 +94,10 @@ def deletion_reading(question):
         return None
     if re.search(r'(?<!\w)(?:من|مين|متي|استعاد|استرجع|نهائي|طارت|who|when|restored|purged)', text):
         return None
-    if re.search(r'(?<!\w)(?:ما|مو|مب|موب|مش|لا|غير|بدون|not|without)(?!\w)', text):
+    # «ما هي الوثائق اللتي تم حذفها؟» asks which: «ما هي/ما هو» is a question, not a negation. Prompt v2 counted the
+    # whole repository for it once (2026-12-21) because this guard stayed silent.
+    asked = re.sub(r'(?<!\w)ما\s+(?:هي|هى|هو|هم|الذي|التي|اللي)(?!\w)', ' ', text)
+    if re.search(r'(?<!\w)(?:ما|مو|مب|موب|مش|لا|غير|بدون|not|without)(?!\w)', asked):
         return None
     if re.search(r'من\s+(?:ال)?(?:فهرس|قالب|حقل)', text):
         return None

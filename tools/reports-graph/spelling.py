@@ -192,6 +192,12 @@ def _names(catalog):
                 yield value, None
 
 
+# A word of its own in the question, never extra letters of a name: «قالب وثيقة افصاح أو وثيقة شراء» lost its «أو» and
+# listed one template (2026-12-30).
+_CONNECTORS = {"او", "و", "ثم", "ما", "مو", "مب", "مش", "لا", "لم", "غير", "بدون", "في", "من", "الي", "عن", "علي", "مع",
+               "or", "and", "not", "without", "in", "of", "with"}
+
+
 def _correct_names(tokens, catalog):
     """Replace a misspelled catalog name by the name: «قالب التعمم» → «قالب التعميم»."""
     names = [(name, cue, _compact(name)) for name, cue in _names(catalog)]
@@ -213,6 +219,8 @@ def _correct_names(tokens, catalog):
                     break
                 text = _compact(" ".join(window))
                 if text in exact or _digits(text) != _digits(compact):
+                    continue
+                if any(_compact(word) in _CONNECTORS and _compact(word) not in _words(name) for word in window):
                     continue
                 distance = _osa(text, compact, limit)
                 if 0 < distance <= limit:

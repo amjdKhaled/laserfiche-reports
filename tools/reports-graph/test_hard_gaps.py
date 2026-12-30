@@ -114,7 +114,8 @@ class BreakdownTests(unittest.TestCase):
 
     def test_other_conditions_stay_beside_the_template_breakdown(self):
         tag = {"tag": "تم القبول", "operator": "has_tag"}
-        result = plan("كم عدد الوثائق حسب القالب؟", {"requiresFilter": True, "filters": {"logic": "and", "conditions": [
+        # The tag is in the question: one the question does not state is dropped (condition_check, 2026-12-30).
+        result = plan("كم عدد الوثائق اللي عليها وسم تم القبول حسب القالب؟", {"requiresFilter": True, "filters": {"logic": "and", "conditions": [
             {"field": "template", "operator": "contains", "value": "templates"}, tag]}}, countOnly=True)
         self.assertEqual(tag, {k: v for k, v in result["filters"].items() if v is not None})
 
@@ -137,11 +138,14 @@ class BreakdownTests(unittest.TestCase):
         self.assertEqual(("group", False), (result[0]["operation"], result[0]["content"]))
         self.assertEqual([{"field": "created", "bucket": "month"}], result[0]["groupFields"])
 
-    def test_reports_on_different_scopes_are_left_alone(self):
+    def test_an_unnamed_template_does_not_split_the_breakdown(self):
+        # Since 2026-12-21 a template a new question never writes is dropped (live: «لسه تحت الإجراء من أكتر من شهر؟»
+        # came back with «القرار» and Laserfiche failed), so both guesses are one scope and become the breakdown.
         reports = [{"operation": "search", "title": "قرارات", "selection": {"requiresFilter": True, "template": "القرار"}},
                    {"operation": "search", "title": "الكل", "selection": {"requiresFilter": False}}]
         result = route("كم عدد الوثائق التي أنشئت في كل شهر؟", {"reports": reports})["reports"]
-        self.assertNotIn("group", [r["operation"] for r in result])
+        self.assertEqual(["group"], [r["operation"] for r in result])
+        self.assertIsNone(result[0].get("template"))
 
 
 class ExtraConditionTests(unittest.TestCase):

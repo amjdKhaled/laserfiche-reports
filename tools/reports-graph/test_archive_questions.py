@@ -187,3 +187,114 @@ class MonthsOfYearTests(unittest.TestCase):
         from calendar_grounding import fixed_named_period
         self.assertIsNone(fixed_named_period("الوثائق المؤرشفة من 2026"))
         self.assertEqual({"year": 2025}, fixed_named_period("عدد الوثائق شهريا من سنة 2025"))
+
+
+class UnnamedCustomDateTests(unittest.TestCase):
+    """Prompt v2 replay 2026-12-21: the model picked a custom date field the question never names."""
+    CATALOG_DATES = {**CATALOG, "fields": CATALOG["fields"] + [{"name": "تاريخ المعاملة - م*", "fieldType": "Date"}]}
+
+    def test_monthly_archive_group_by_an_unnamed_custom_date_uses_modified(self):
+        reply = {"reports": [{"operation": "group", "title": "شهري", "groupFields": [{"field": "Date", "bucket": "month"}],
+                              "selection": {"requiresFilter": True, "filters": ARCHIVED}}], "contextMode": "current"}
+        model = FakeModel([json.dumps(reply, ensure_ascii=False)] * 2)
+        report = plan_reports(model, {"question": "كم وثيقة اتأرشفت في كل شهر من 2026؟", "catalog": CATALOG,
+                                      "today": "2026-12-20", "history": []})["reports"][0]
+        self.assertEqual([{"field": "modified", "bucket": "month"}], [clean(g) for g in report["groupFields"]])
+        self.assertIn({"field": "modified", "operator": "in_period", "period": {"year": 2026}}, conditions(report))
+
+    def test_pending_for_more_than_a_month_drops_an_unnamed_custom_date(self):
+        pending = {"field": "هل تريد ارشفة الوثيقة؟", "operator": "equals", "value": "تحت الإجراء"}
+        guessed = {"field": "تاريخ المعاملة - م*", "operator": "less_than",
+                   "relative": {"anchor": "today", "unit": "day", "offset": -30, "boundary": "rolling"}}
+        reply = {"reports": [{"operation": "search", "title": "تحت الإجراء", "countOnly": True,
+                              "selection": {"requiresFilter": True, "filters": {"logic": "and", "conditions": [pending, guessed]}}}],
+                 "contextMode": "current"}
+        catalog = {**CATALOG, "fields": CATALOG["fields"] + [{"name": "تاريخ المعاملة - م*", "fieldType": "Date"}]}
+        catalog["fields"][0] = {**catalog["fields"][0], "listValues": ["نعم", "لا", "تحت الإجراء"]}
+        model = FakeModel([json.dumps(reply, ensure_ascii=False)] * 2)
+        report = plan_reports(model, {"question": "كم وثيقة لسه تحت الإجراء من أكتر من شهر؟", "catalog": catalog,
+                                      "today": "2026-12-20", "history": []})["reports"][0]
+        fields = [c.get("field") for c in conditions(report)]
+        self.assertNotIn("تاريخ المعاملة - م*", fields)
+        self.assertIn({"field": "modified", "operator": "through_period", "period": {"year": 2026, "month": 11, "day": 20}}, conditions(report))
+
+    def test_a_named_custom_date_is_kept(self):
+        reply = {"reports": [{"operation": "group", "title": "شهري", "groupFields": [{"field": "Date", "bucket": "month"}],
+                              "selection": {"requiresFilter": False}}], "contextMode": "current"}
+        model = FakeModel([json.dumps(reply, ensure_ascii=False)] * 2)
+        report = plan_reports(model, {"question": "عدد الوثائق في كل شهر حسب حقل Date", "catalog": CATALOG,
+                                      "today": "2026-12-20", "history": []})["reports"][0]
+        self.assertEqual("Date", report["groupFields"][0]["field"])
+
+
+class GuessedCreatedTests(unittest.TestCase):
+    """Prompt v2 rerun 2026-12-21: with no creation word the model still dated archive questions by created."""
+
+    def test_monthly_archive_group_by_created_uses_the_terms_modified(self):
+        reply = {"reports": [{"operation": "group", "title": "شهري", "groupFields": [{"field": "created", "bucket": "month"}],
+                              "selection": {"requiresFilter": True, "filters": ARCHIVED}}], "contextMode": "current"}
+        model = FakeModel([json.dumps(reply, ensure_ascii=False)] * 2)
+        report = plan_reports(model, {"question": "كم وثيقة اتأرشفت في كل شهر من 2026؟", "catalog": CATALOG,
+                                      "today": "2026-12-20", "history": []})["reports"][0]
+        self.assertEqual([{"field": "modified", "bucket": "month"}], [clean(g) for g in report["groupFields"]])
+
+    def test_monthly_created_breakdown_keeps_created(self):
+        reply = {"reports": [{"operation": "group", "title": "شهري", "groupFields": [{"field": "created", "bucket": "month"}],
+                              "selection": {"requiresFilter": True, "filters": ARCHIVED}}], "contextMode": "current"}
+        model = FakeModel([json.dumps(reply, ensure_ascii=False)] * 2)
+        report = plan_reports(model, {"question": "كم وثيقة مؤرشفة اتعملت في كل شهر من 2026؟", "catalog": CATALOG,
+                                      "today": "2026-12-20", "history": []})["reports"][0]
+        self.assertEqual("created", report["groupFields"][0]["field"])
+
+    def test_pending_for_more_than_a_month_by_created_becomes_modified(self):
+        pending = {"field": "هل تريد ارشفة الوثيقة؟", "operator": "equals", "value": "تحت الإجراء"}
+        guessed = {"field": "created", "operator": "less_than",
+                   "relative": {"anchor": "today", "unit": "day", "offset": -30, "boundary": "rolling"}}
+        catalog = {**CATALOG, "fields": [{**CATALOG["fields"][0], "listValues": ["نعم", "لا", "تحت الإجراء"]}] + CATALOG["fields"][1:]}
+        reply = {"reports": [{"operation": "search", "title": "تحت الإجراء", "countOnly": True,
+                              "selection": {"requiresFilter": True, "filters": {"logic": "and", "conditions": [pending, guessed]}}}],
+                 "contextMode": "current"}
+        model = FakeModel([json.dumps(reply, ensure_ascii=False)] * 2)
+        report = plan_reports(model, {"question": "كم وثيقة لسه تحت الإجراء من أكتر من شهر؟", "catalog": catalog,
+                                      "today": "2026-12-20", "history": []})["reports"][0]
+        self.assertNotIn("created", [c.get("field") for c in conditions(report)])
+        self.assertIn({"field": "modified", "operator": "through_period", "period": {"year": 2026, "month": 11, "day": 20}}, conditions(report))
+
+
+class DeletedQuestionTests(unittest.TestCase):
+    """Prompt v2 rerun 2026-12-21: «ما هي الوثائق اللتي تم حذفها؟» was planned as a count of the whole repository."""
+
+    def test_which_were_deleted_is_read_as_deletion(self):
+        from semantic_expansion import deletion_reading
+        self.assertEqual("current_recycle_bin", deletion_reading("ما هي الوثائق اللتي تم حذفها؟"))
+        self.assertIsNone(deletion_reading("الوثائق اللي ما انحذفت"))
+
+    def test_a_plain_search_becomes_the_unavailable_bin_reason(self):
+        reply = {"reports": [{"operation": "search", "title": "الوثائق المحذوفة", "countOnly": True,
+                              "selection": {"requiresFilter": False}}], "contextMode": "current"}
+        catalog = {**CATALOG, "recycleBin": {"status": "unavailable", "reason": "ربط سلة المحذوفات غير مهيأ."}}
+        model = FakeModel([json.dumps(reply, ensure_ascii=False)] * 2)
+        result = plan_reports(model, {"question": "ما هي الوثائق اللتي تم حذفها؟", "catalog": catalog,
+                                      "today": "2026-12-20", "history": []})
+        self.assertEqual("clarify", result["reports"][0]["operation"])
+        self.assertIn("سلة المحذوفات", result["clarification"])
+
+
+class UnnamedTemplateTests(unittest.TestCase):
+    """Live 2026-12-21 02:01: «لسه تحت الإجراء من أكتر من شهر؟» came back with template «القرار» and Laserfiche failed."""
+
+    def plan(self, question, mode="current", template="القرار"):
+        pending = {"field": "هل تريد ارشفة الوثيقة؟", "operator": "equals", "value": "تحت الإجراء"}
+        catalog = {**CATALOG, "templates": list(CATALOG.get("templates", [])) + ["القرار"],
+                   "fields": [{**CATALOG["fields"][0], "listValues": ["نعم", "لا", "تحت الإجراء"]}] + CATALOG["fields"][1:]}
+        reply = {"reports": [{"operation": "search", "title": "تحت الإجراء", "countOnly": True,
+                              "selection": {"requiresFilter": True, "template": template, "filters": pending}}], "contextMode": mode}
+        model = FakeModel([json.dumps(reply, ensure_ascii=False)] * 2)
+        return plan_reports(model, {"question": question, "catalog": catalog, "today": "2026-12-21", "history": []})["reports"][0]
+
+    def test_an_unnamed_template_is_dropped(self):
+        self.assertIsNone(self.plan("لسه تحت الإجراء من أكتر من شهر؟").get("template"))
+
+    def test_a_named_or_glossary_template_is_kept(self):
+        self.assertEqual("القرار", self.plan("كم وثيقة قالب القرار تحت الإجراء؟").get("template"))
+        self.assertEqual("القرار", self.plan("كم قرار تحت الإجراء؟").get("template"))
