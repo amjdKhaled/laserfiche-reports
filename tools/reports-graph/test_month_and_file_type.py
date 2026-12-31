@@ -41,6 +41,42 @@ def month(field, operator="in_period", period=SEPTEMBER):
     return {"field": field, "operator": operator, "period": period}
 
 
+class SeveralPeriodsTests(unittest.TestCase):
+    """The owner's three questions of 2026-12-31: «اليوم وأمس» searched one day, «2024 أو 2025» no date, «لين» a wrong range."""
+    TODAY = "2026-12-31"
+
+    def spans(self, question):
+        return month_span(question, self.TODAY)
+
+    def test_days_side_by_side_are_either_day(self):
+        today, yesterday = {"year": 2026, "month": 12, "day": 31}, {"year": 2026, "month": 12, "day": 30}
+        self.assertEqual([("in_period", today), ("in_period", yesterday)], self.spans("وثائق اليوم وأمس"))
+        self.assertEqual([("in_period", yesterday), ("in_period", today)], self.spans("كم وثيقة انضافت أمس أو اليوم؟"))
+        self.assertEqual([("in_period", yesterday), ("in_period", {"year": 2026, "month": 12, "day": 29})], self.spans("وثائق أمس وقبل أمس"))
+        self.assertEqual([("in_period", {"year": 2026, "month": 12}), ("in_period", {"year": 2026, "month": 11})], self.spans("كم وثيقة هالشهر والشهر الماضي؟"))
+
+    def test_years_side_by_side_are_either_year(self):
+        either = [("in_period", {"year": 2024}), ("in_period", {"year": 2025})]
+        for question in ("وثائق سنة 2024 أو 2025", "كم وثيقة في 2024 و2025؟", "وثائق 2024 و 2025", "القرارات في 2024 أو 2025"):
+            with self.subTest(question):
+                self.assertEqual(either, self.spans(question))
+        between = [("from_period", {"year": 2022}), ("through_period", {"year": 2025})]
+        for question in ("وثائق من 2022 لين 2025", "وثائق من سنة 2022 إلى 2025", "وثائق بين 2022 و2025"):
+            with self.subTest(question):
+                self.assertEqual(between, self.spans(question))
+
+    def test_leen_is_until(self):
+        for question in ("الوثائق اللي انضافت من شهر 3 لين شهر 5", "كم وثيقة من مارس لين مايو؟", "الوثائق السرية من مارس لين مايو 2026"):
+            with self.subTest(question):
+                self.assertEqual([("from_period", {"year": 2026, "month": 3}), ("through_period", {"year": 2026, "month": 5})], self.spans(question))
+
+    def test_what_is_no_choice_of_periods(self):
+        for question in ("قارن بين اليوم وأمس", "قارن بين 2024 و2025", "المعاملة 2024 و 2025", "الطلب رقم 2024 و 2025", "وثائق ما عدا 2024 و2025",
+                         "وثائق قبل 2024 و2025", "وثائق من أمس لليوم", "كم وثيقة اليوم؟", "وثائق سنة 2026", "وثائق هالأسبوع والأسبوع الماضي"):
+            with self.subTest(question):
+                self.assertIsNone(self.spans(question))
+
+
 class LiveQuestionTests(unittest.TestCase):
     def assert_same(self, expected, result):
         self.assertCountEqual([json.dumps(e, ensure_ascii=False, sort_keys=True) for e in expected],

@@ -10,8 +10,8 @@ import re
 from calendar import monthrange
 from datetime import date
 
-from calendar_grounding import (_MONTHS, as_of_day, explicit_day, fixed_named_period, normalize_arabic, older_than_day,
-                                period_start, relative_period)
+from calendar_grounding import (_CREATED_WORDS, _MODIFIED_WORDS, _MONTHS, _PHRASES, _after_range_word, as_of_day, explicit_day, fixed_named_period, normalize_arabic, older_than_day,
+                                period_bounds, period_start, relative_period)
 
 _SPELLED = {word: number for number, words in {
     2: ("اثنين", "اتنين"), 3: ("ثلاثه", "تلاته"), 4: ("اربعه",), 5: ("خمسه",), 6: ("سته",), 7: ("سبعه",),
@@ -29,7 +29,7 @@ _MONTH = (r"(?:(?:شهر|month)\s*(?:رقم\s*)?(?P<n1>" + _NUMBER + "|" + _WORD
 _ONE = re.compile(r"(?<!\w)(?P<prefix>[وفبل]{0,2})" + _MONTH)
 _SECOND = (r"(?:(?:شهر|month)\s*)?(?P<n2>" + _NUMBER + "|" + _WORDS + "|" + "|".join(_ARABIC + _ENGLISH) + r")(?!\w)(?:" +
            _YEAR.replace("((?:19", "(?P<y2>(?:19") + r")?")
-_RANGE = re.compile(r"(?<!\w)(?:من|from|بدايه من)?\s*" + _MONTH + r"\s*(?:(?:و?(?:الي|لحد|لغايه|حتي)|to|until|till|through|-)\s+|ل\s*)" + _SECOND)
+_RANGE = re.compile(r"(?<!\w)(?:من|from|بدايه من)?\s*" + _MONTH + r"\s*(?:(?:و?(?:الي|لحد|لغايه|حتي|لين|لما)|to|until|till|through|-)\s+|ل\s*)" + _SECOND)
 _BETWEEN = re.compile(r"(?<!\w)(?:ما\s+)?(?:بين|between)\s+" + _MONTH + r"\s*(?:و\s*|and\s+)" + _SECOND)
 _NUMERIC = re.compile(r"(?<![\d/.-])(" + _NUMBER + r")\s*/\s*(20\d{2})(?![\d/])")
 _PARTS = [(re.compile(pattern), first, length) for pattern, first, length in (
@@ -180,6 +180,51 @@ def part_of_month(question, today):
     return date(year, month, first), date(year, month, min(first + size - 1, length))
 
 
+_YEARS = r"(?:(?:سنه|عام|سنوات|اعوام|سنتي|عامي|years?)\s+)?((?:19|20)\d{2})(?![\d/.-])"
+_YEAR_LIST = re.compile(r"(?<![\w/.-])(?P<lead>(?:[وفب]?(?:في|خلال|سنه|عام|سنوات|اعوام|سنتي|عامي)|بين|من|in|during|between|from|of)\s+)?" + _YEARS +
+                        r"((?:\s*(?:الي|لحد|لغايه|حتي|لين|to|till|until|through|و|او|and|or|[,،&-])\s*(?:(?:في|in)\s+)?" + _YEARS + r")+)(?!\w)")
+_DATED_NOUN = re.compile(r"(?<!\w)[وفبل]{0,2}(?:ال)?(?:وثائق|وثايق|وثيقه|ملفات|مستندات|معاملات|documents|files)\s+$")
+
+
+def several_periods(text, today):
+    """[(operator, period)] of two or more whole days, months or years said side by side, or None: «اليوم وأمس», «سنة 2024
+    أو 2025», «هالشهر والشهر الماضي» are either one, as «شهر 9 وشهر 11» is; «بين 2022 و2025», «من 2022 لين 2025» are every
+    year between. Only the first day was searched, or no year at all (2026-12-31). Weeks and mixed kinds: the planner."""
+    if _COMPARISON.search(text):
+        return None
+    lists = list(_YEAR_LIST.finditer(text))
+    if len(lists) == 1 and len(re.findall(r"(?<!\d)\d{4}(?!\d)", text)) == len(re.findall(r"\d{4}", lists[0].group(0))):
+        match, years = lists[0], [int(year) for year in re.findall(r"\d{4}", lists[0].group(0))]
+        before, lead = text[:match.start()], (match.group("lead") or "").strip()
+        ranged = lead in ("من", "from", "بين", "between")
+        joined = re.search(r"(?:الي|لحد|لغايه|حتي|لين|to|till|until|through|-)", match.group(3))
+        said = lead or re.match(r"(?:سنه|عام|سنوات|اعوام|سنتي|عامي|years?)\s", match.group(0)) or _DATED_NOUN.search(before) or re.search(
+            r"(?:" + _CREATED_WORDS.pattern + "|" + _MODIFIED_WORDS.pattern + r")\w*\s+$", before)
+        if not said or _preceded(before, len(before)) in {*_OPEN, *_UNCERTAIN}:
+            return None
+        if ranged or joined:
+            return [("from_period", {"year": years[0]}), ("through_period", {"year": years[1]})] if len(years) == 2 and years[0] < years[1] and (
+                joined or lead in ("بين", "between")) else None
+        return [("in_period", {"year": year}) for year in dict.fromkeys(years)]
+    found, rest = [], text
+    for unit, offset, pattern in _PHRASES:
+        for match in re.finditer(pattern, rest):
+            if unit == "week" or _after_range_word(rest, match.start()) or _preceded(rest, match.start()) in {*_OPEN, *_UNCERTAIN, "من", "from", "بين", "between"}:
+                return None
+            start = match.start() + len(re.match(r"\s*(?:و(?!\w*ثا))?", match.group(0)).group(0))
+            found.append((start, match.end(), unit, offset))
+        rest = re.sub(pattern, lambda m: " " * len(m.group(0)), rest)
+    found.sort()
+    if len({(unit, offset) for _, _, unit, offset in found}) < 2 or len(found) > 4 or not all(
+            _JOINED.fullmatch(text[a[1]:b[0]]) for a, b in zip(found, found[1:])):
+        return None
+    periods = []
+    for _, _, unit, offset in found:
+        first = period_bounds(unit, offset, today)[0]
+        periods.append(("in_period", dict([("year", first.year), ("month", first.month), ("day", first.day)][:{"year": 1, "month": 2, "day": 3}[unit]])))
+    return [period for at, period in enumerate(periods) if period not in periods[:at]]
+
+
 def month_span(question, today):
     """[(operator, period)] for the one month, month range or quarter the question names, or None.
     Two or more in_period entries are alternatives («شهر 9 وشهر 11»); other operators bound one range."""
@@ -211,6 +256,8 @@ def month_span(question, today):
     parts = [(first, length) for pattern, first, length in _PARTS if pattern.search(text)]
     singles = [m for m in _ONE.finditer(text) if _is_period(m, text)]
     numeric = [m for m in _NUMERIC.finditer(text) if not any(s.start() <= m.start() < s.end() for s in singles)]
+    if not parts and not singles and not numeric:
+        return several_periods(text, today)
     if parts:
         year = _year_for(parts[0][0], text, today) if len(parts) == 1 and not singles and not numeric else None
         first, length = parts[0]
@@ -276,5 +323,5 @@ def _preceded(text, position):
 def states_period(question, today):
     """True when the question limits its answer to a time the backend can recognise. An answer without any date
     condition is then wrong, whatever the model or the reviewer said."""
-    return bool(month_numbers(question) or relative_period(question) or fixed_named_period(question) or explicit_day(question)
+    return bool(month_numbers(question) or relative_period(question) or fixed_named_period(question) or explicit_day(question) or month_span(question, today)
                 or (today and (period_start(question, today) or older_than_day(question, today) or as_of_day(question, today))))
