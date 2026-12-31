@@ -5,6 +5,19 @@ from evaluate_planner import includes
 from server import plan_reports, ReportRequest, validate_plan_schema, build_graph
 from test_graph import FakeModel
 
+
+# These cases cover the document-content contract, which stays available behind
+# REPORTS_DOCUMENT_CONTENT=on (off by default since 2026-12-20, see server.document_content_enabled).
+_CONTENT_ON = __import__("unittest.mock", fromlist=["patch"]).patch.dict(__import__("os").environ, {"REPORTS_DOCUMENT_CONTENT": "on"})
+
+
+def setUpModule():
+    _CONTENT_ON.start()
+
+
+def tearDownModule():
+    _CONTENT_ON.stop()
+
 class AgentContractTests(unittest.TestCase):
     def test_real_http_transport_enforces_nonstreaming_planner_deadline(self):
         import threading
@@ -83,7 +96,8 @@ class AgentContractTests(unittest.TestCase):
         plan = {'operation': 'search', 'title': 'تقرير وثائق', 'selection': selection}
         catalog = {'fields': [{'name': 'الموعد', 'fieldType': 'Date'}, {'name': 'الحالة', 'fieldType': 'String'}], 'templates': ['عقود']}
         model = FakeModel([json.dumps({'reports': [plan]})])
-        result = plan_reports(model, {'question': 'طلب طبيعي', 'catalog': catalog})['reports'][0]
+        # The folder ID is in the question: IDs the user never wrote are dropped, as the site rejects them.
+        result = plan_reports(model, {'question': 'طلب عقود طبيعي في المجلد 10', 'catalog': catalog})['reports'][0]
         self.assertEqual(result['template'], 'عقود')
         self.assertEqual(result['folderId'], 10)
         self.assertEqual(result['filters']['conditions'][0]['field'], 'الموعد')

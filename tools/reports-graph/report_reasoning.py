@@ -5,6 +5,7 @@ can remove claims or downgrade coverage; it cannot invent evidence or upgrade
 an insufficient extraction to a complete answer.
 """
 import json
+import os
 import re
 import unicodedata
 from contextvars import ContextVar
@@ -107,31 +108,166 @@ def compact_schema(value):
             for key, item in value.items() if key not in ("title", "default", "description")}
 
 
+def strip_schema_keys(value, keys):
+    if isinstance(value, list):
+        return [strip_schema_keys(item, keys) for item in value]
+    if not isinstance(value, dict):
+        return value
+    return {key: ({name: strip_schema_keys(definition, keys) for name, definition in item.items()}
+                  if key in ("properties", "$defs") else strip_schema_keys(item, keys))
+            for key, item in value.items() if key not in keys}
+
+
+ENV_FILE = __import__("pathlib").Path(__file__).with_name(".env")
+
+
+def load_env_file(path=ENV_FILE):
+    """Read KEY=VALUE lines from the graph's .env. Variables already set in the
+    process win (so a one-off run can override), except REPORTS_CHAT_MODEL, which
+    server.py reads from the returned dict so .env can switch the model without
+    editing the Administrator-owned scheduled task."""
+    values = {}
+    try:
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    except OSError:
+        return values
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key, value = key.strip(), value.split(" #", 1)[0].strip().strip('"').strip("'")
+        if value:
+            values[key] = value
+            os.environ.setdefault(key, value)
+    return values
+
+
+ENV_FILE_VALUES = load_env_file()
+
+THINKING_SAMPLING = {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0, "repeat_penalty": 1.0}
+DIRECT_SAMPLING = {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0, "presence_penalty": 1.5, "repeat_penalty": 1.0}
+SAMPLING_ENV = {"temperature": "REPORTS_TEMPERATURE", "top_p": "REPORTS_TOP_P", "top_k": "REPORTS_TOP_K", "min_p": "REPORTS_MIN_P",
+                "presence_penalty": "REPORTS_PRESENCE_PENALTY", "repeat_penalty": "REPORTS_REPEAT_PENALTY"}
+ANSWER_SCHEMAS = {"Extraction", "Draft", "Review", "CombinedDraft", "MetadataDraft", "MetadataReview"}
+
+
+def _thinking_setting(value):
+    value = (value or "on").strip().lower()
+    if value in ("off", "false", "0", "no"):
+        return False
+    if value in ("low", "medium", "high"):
+        return value
+    return True
+
+
+def stage_group(schema_name):
+    if schema_name == "QuestionIntent":
+        return "intent"
+    if schema_name == "PlanIntentReview":
+        return "review"
+    if schema_name in ANSWER_SCHEMAS:
+        return "answer"
+    return "plan"
+
+
+def _env_number(name, default, cast=float):
+    value = os.environ.get(name, "").strip()
+    return cast(value) if value else default
+
+
+def model_profile(model_name, schema_name=None):
+    """Per-model Ollama settings; every knob is in the graph's .env (see .env.example).
+
+    Models whose name starts with a REPORTS_THINKING_MODELS prefix (default
+    qwen3.8) follow the Qwen3.8-27B card: thinking on unless REPORTS_THINK says
+    otherwise, only in the REPORTS_THINK_STAGES stages, card sampling, one fixed
+    context (a different num_ctx reloads the model), and a large output budget
+    because thinking tokens count against num_predict. Other models keep the
+    deterministic temperature-0 defaults.
+    """
+    name =str(model_name or "").lower()
+    base = name.split(":")[0]
+    if base == "gpt-oss":
+        # GPT-OSS cannot disable thinking. Its prediction budget includes reasoning,
+        # so the old 768/1536-token limits can end before the final JSON starts.
+        return {"reasoning": "low", "min_tokens": 8192}
+    prefixes = [p.strip().lower() for p in os.environ.get("REPORTS_THINKING_MODELS", "qwen3.8").split(",") if p.strip()]
+    if not any(name.startswith(prefix) for prefix in prefixes):
+        return {}
+    thinking = _thinking_setting(os.environ.get("REPORTS_THINK"))
+    stages = {s.strip().lower() for s in os.environ.get("REPORTS_THINK_STAGES", "all").split(",") if s.strip()}
+    if thinking and schema_name is not None and "all" not in stages and stage_group(schema_name) not in stages:
+        thinking = False
+    sampling = dict(THINKING_SAMPLING if thinking else DIRECT_SAMPLING)
+    if thinking:
+        # Explicit overrides apply to thinking stages; direct stages keep the card's instruct set.
+        for key, env_name in SAMPLING_ENV.items():
+            sampling[key] = _env_number(env_name, sampling[key], int if key == "top_k" else float)
+    embed = os.environ.get("REPORTS_EMBED_SCHEMA", "auto").strip().lower()
+    return {"reasoning": thinking, "sampling": sampling,
+            "num_ctx": _env_number("REPORTS_NUM_CTX", 32768, int),
+            "min_tokens": _env_number("REPORTS_MIN_OUTPUT_TOKENS", 16384, int) if thinking else None,
+            # The grammar already carries the schema; repeating ~4k tokens of it in
+            # the prompt only helps small models. auto = off for these models.
+            "embed_schema": embed in ("on", "true", "1", "yes"),
+            # Ollama 0.33 cannot build a grammar from maxLength for qwen3.8;
+            # Pydantic still enforces the lengths when the reply is parsed.
+            "strip_schema": ("maxLength",)}
+
+
+def profile_tokens(profile, max_tokens, num_ctx):
+    if max_tokens is None:
+        return None
+    if profile.get("min_tokens"):
+        max_tokens = max(profile["min_tokens"], max_tokens)
+    return max_tokens
+
+
+PROMPT_CHARS_PER_TOKEN = 3.0  # measured 3.5 on the Arabic planner prompt; lower = safer
+
+
+def fit_output_tokens(max_tokens, num_ctx, messages):
+    """Ollama truncates the PROMPT to num_ctx - num_predict, which silently drops the
+    start of the instructions (or the whole question: "no user query found"). Keep
+    num_predict within what the prompt leaves free."""
+    estimate = int(sum(len(str(m.content)) for m in messages) / PROMPT_CHARS_PER_TOKEN) + 512
+    free = num_ctx - estimate
+    if free < 2048:
+        import logging
+        logging.getLogger(__name__).warning("Stage=CONTEXT_TOO_SMALL RequestId=%s NumCtx=%s PromptTokensEstimate=%s",
+                                            REQUEST_ID.get(), num_ctx, estimate)
+        return min(max_tokens, max(1024, free))
+    return min(max_tokens, free)
+
+
 def invoke_structured(model, messages, schema, max_tokens=None, *, compact=False, num_ctx=16384, diagnostics=False, embed_schema=True, stream=None):
     # LangChain sends the actual schema to Ollama, rather than JSON mode alone.
     from langchain_core.messages import SystemMessage
     contract = schema.model_json_schema()
     if compact:
         contract = compact_schema(contract)
-    options = {"format": contract}
-    # GPT-OSS cannot disable thinking. Its prediction budget includes reasoning,
-    # so the old 768/1536-token limits can end before the final JSON starts.
-    gpt_oss = str(getattr(model, "model", "")).split(":")[0].lower() == "gpt-oss"
-    if gpt_oss:
-        options["reasoning"] = "low"
-        if max_tokens is not None:
-            max_tokens = max(8192, max_tokens)
+    profile = model_profile(getattr(model, "model", ""), schema.__name__)
+    options ={"format": strip_schema_keys(contract, profile["strip_schema"]) if profile.get("strip_schema") else contract}
+    if "reasoning" in profile:
+        options["reasoning"] = profile["reasoning"]
+    num_ctx = profile.get("num_ctx", num_ctx)
+    max_tokens = profile_tokens(profile, max_tokens, num_ctx)
     if stream is not None:
         options["stream"] = stream
-    if max_tokens is not None:
-        options["options"] = {"num_ctx": num_ctx, "temperature": 0, "num_predict": max_tokens}
-    target = model.bind(**options) if hasattr(model, "bind") else model
+    if "embed_schema" in profile:
+        embed_schema = embed_schema and profile["embed_schema"]
     # Ollama recommends supplying the schema in the prompt as well. Keep it in
     # the existing trusted system message, never mixed into source document data.
     grounded_messages = list(messages)
     if embed_schema and grounded_messages and isinstance(grounded_messages[0], SystemMessage):
         grounded_messages[0] = SystemMessage(content=grounded_messages[0].content +
             "\nJSON Schema:\n" + json.dumps(contract, ensure_ascii=False, separators=(",", ":")))
+    if max_tokens is not None:
+        if profile.get("num_ctx"):
+            max_tokens = fit_output_tokens(max_tokens, num_ctx, grounded_messages)
+        options["options"] = {"num_ctx": num_ctx, "temperature": 0, **profile.get("sampling", {}), "num_predict": max_tokens}
+    target = model.bind(**options) if hasattr(model, "bind") else model
     reply = target.invoke(grounded_messages)
     if diagnostics:
         metadata = getattr(reply, "response_metadata", {}) or {}

@@ -45,12 +45,52 @@ def clarification(question, catalog):
     return 'أحتاج توضيح المقصود حتى أبحث بدقة. هل تقصد البحث في اسم الوثيقة، أم قيمة أحد الحقول، أم محتوى الصفحات؟ وضح المعلومة والشرط المطلوبين.'
 
 
+_LETTERS = {'ا': 1, 'ب': 2, 'ج': 3, 'د': 4, 'ه': 5}
+_ORDINALS = {'الاول': 1, 'اول': 1, 'الاولي': 1, 'الثاني': 2, 'التاني': 2, 'ثاني': 2, 'التانيه': 2, 'الثانيه': 2,
+             'الثالث': 3, 'التالت': 3, 'الرابع': 4, 'first': 1, 'second': 2, 'third': 3, 'fourth': 4}
+_MARK = r'\(\s*([أإآابجده]|[0-9٠-٩])\s*\)'
+
+
+def inline_options(prompt):
+    """[(position, text)] of options written in one sentence: «هل تقصد: (أ) ... أم (ب) ...؟» (seen 2026-12-03)."""
+    text = unicodedata.normalize('NFKC', prompt or '')
+    marks = list(re.finditer(_MARK, text))
+    options = []
+    for index, mark in enumerate(marks):
+        end = marks[index + 1].start() if index + 1 < len(marks) else len(text)
+        body = re.sub(r'(?:\s*[،,]?\s*(?:أم|او|أو|or))?\s*[؟?.]?\s*$', '', text[mark.end():end]).strip(' ،,*')
+        key_char = mark.group(1).translate(str.maketrans('أإآ٠١٢٣٤٥٦٧٨٩', 'ااا0123456789'))
+        position = int(key_char) if key_char.isdigit() else _LETTERS.get(key_char)
+        if position and body:
+            options.append((position, body))
+    return options if [p for p, _ in options] == list(range(1, len(options) + 1)) else []
+
+
+def reply_position(reply):
+    """The option number a short reply names: «2», «ب»، «(أ)»، «الخيار الأول», «second»; otherwise None."""
+    text = key(reply).strip()
+    text = re.sub(r'^(?:الخيار|خيار|الاختيار|اختيار|رقم|option)\s+', '', text).strip()
+    if text.isdecimal() and len(text) <= 2:
+        return int(text)
+    if len(text) == 1 and text in _LETTERS:
+        return _LETTERS[text]
+    return _ORDINALS.get(text)
+
+
 def selected_option(reply, context):
-    """Resolve only an explicit menu number, never infer a search predicate."""
+    """Resolve only an explicit menu number, letter or ordinal, never infer a search predicate."""
     if not context:
         return None
     number = unicodedata.normalize('NFKC', reply).strip()
     matches = menu_options(context.get('prompt', ''))
+    if not matches:
+        inline = inline_options(context.get('prompt', ''))
+        position = reply_position(reply)
+        choices = [text for index, text in inline if index == position]
+        return choices[0] if position is not None and len(choices) == 1 else None
+    position = reply_position(reply)
+    if position is not None and not number.isdecimal():
+        number = str(position)
     if not number.isdecimal() or len(number) > 3:
         # Exact displayed names are also UI selections; no natural-language
         # question matching or inference of predicates takes place here.

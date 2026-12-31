@@ -1,0 +1,250 @@
+{
+ "description": "Questions asked on the live server on 2026-12-03 (today fixed to that day), including the ones that failed. Weeks start on Sunday: last week = 2026-11-22..2026-11-28. Run: evaluate_real_questions.py --cases live_regressions.json --catalog <live catalog>.",
+ "today": "2026-12-03",
+ "cases": [
+  {
+   "id": "archived-last-week",
+   "question": "ماهي الوثائق اللتي تم ارشفتها في الاسبوع الماضي؟",
+   "expect": {
+    "operation": "search",
+    "leaves": [
+     {
+      "field": "هل تريد ارشفة الوثيقة؟",
+      "operator": "equals",
+      "value": "نعم"
+     },
+     {
+      "field": "modified",
+      "operator": "from_period",
+      "period": {
+       "year": 2026,
+       "month": 11,
+       "day": 22
+      }
+     },
+     {
+      "field": "modified",
+      "operator": "before_period",
+      "period": {
+       "year": 2026,
+       "month": 11,
+       "day": 29
+      }
+     }
+    ]
+   },
+   "note": "2026-12-03 فشل: المراجع رفض خطة صحيحة. لا يوجد حقل تاريخ أرشفة؛ القرار 2026-12-05: الفترة على تاريخ آخر تعديل مع ملاحظة."
+  },
+  {
+   "id": "archived-last-week-english",
+   "question": "which documents were archived last week?",
+   "expect": {
+    "operation": "search",
+    "leaves": [
+     {
+      "field": "هل تريد ارشفة الوثيقة؟",
+      "operator": "equals",
+      "value": "نعم"
+     },
+     {
+      "field": "modified",
+      "operator": "from_period",
+      "period": {
+       "year": 2026,
+       "month": 11,
+       "day": 22
+      }
+     },
+     {
+      "field": "modified",
+      "operator": "before_period",
+      "period": {
+       "year": 2026,
+       "month": 11,
+       "day": 29
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "archived-created-last-week",
+   "question": "وثائق أُنشئت في الأسبوع الماضي وحالة الأرشفة فيها «نعم»",
+   "expect": {
+    "operation": "search",
+    "leaves": [
+     {
+      "field": "هل تريد ارشفة الوثيقة؟",
+      "operator": "equals",
+      "value": "نعم"
+     },
+     {
+      "field": "created",
+      "operator": "from_period",
+      "period": {
+       "year": 2026,
+       "month": 11,
+       "day": 22
+      }
+     },
+     {
+      "field": "created",
+      "operator": "before_period",
+      "period": {
+       "year": 2026,
+       "month": 11,
+       "day": 29
+      }
+     }
+    ]
+   },
+   "note": "2026-12-03 فشل: المراجع حسب الأسبوع الماضي 30/11–6/12 (غلط) ورفض الخطة الصحيحة 22/11–28/11."
+  },
+  {
+   "id": "clarification-letter-reply",
+   "question": "أ",
+   "history": [
+    {
+     "role": "user",
+     "text": "ماهي الوثائق اللتي تم ارشفتها في الاسبوع الماضي؟"
+    },
+    {
+     "role": "assistant",
+     "kind": "clarification",
+     "text": "لا يوجد حقل «تاريخ الأرشفة» في المستودع. هل تقصد: (أ) وثائق **أُنشئت** في الأسبوع الماضي وحالة الأرشفة فيها «نعم»، أم (ب) وثائق **عُدِّلت** (آخر تعديل) في الأسبوع الماضي وحالة الأرشفة فيها «نعم»؟",
+     "clarificationQuestion": "ماهي الوثائق اللتي تم أرشفةها في الاسبوع الماضي؟"
+    }
+   ],
+   "expect": {
+    "operation": "search",
+    "leaves": [
+     {
+      "field": "هل تريد ارشفة الوثيقة؟",
+      "operator": "equals",
+      "value": "نعم"
+     },
+     {
+      "field": "created",
+      "operator": "from_period",
+      "period": {
+       "year": 2026,
+       "month": 11,
+       "day": 22
+      }
+     },
+     {
+      "field": "created",
+      "operator": "before_period",
+      "period": {
+       "year": 2026,
+       "month": 11,
+       "day": 29
+      }
+     }
+    ]
+   },
+   "note": "2026-12-03 فشل: الرد «أ» على خيارات (أ)/(ب) لم يُفهم كاختيار."
+  },
+  {
+   "id": "created-last-week",
+   "question": "الوثائق التي انشئت الاسبوع الماضي",
+   "expect": {
+    "operation": "search",
+    "leaves": [
+     {
+      "field": "created",
+      "operator": "from_period",
+      "period": {
+       "year": 2026,
+       "month": 11,
+       "day": 22
+      }
+     },
+     {
+      "field": "created",
+      "operator": "before_period",
+      "period": {
+       "year": 2026,
+       "month": 11,
+       "day": 29
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "created-this-month",
+   "question": "اعرض الوثائق التي أنشئت هذا الشهر",
+   "expect": {
+    "operation": "search",
+    "filters": {
+     "field": "created",
+     "operator": "in_period",
+     "period": {
+      "year": 2026,
+      "month": 12
+     }
+    }
+   }
+  },
+  {
+   "id": "modified-last-month",
+   "question": "اعرض الوثائق التي تم تعديلها الشهر الماضي",
+   "expect": {
+    "operation": "search",
+    "filters": {
+     "field": "modified",
+     "operator": "in_period",
+     "period": {
+      "year": 2026,
+      "month": 11
+     }
+    }
+   }
+  },
+  {
+   "id": "count-all",
+   "question": "كم عدد الوثائق في المستودع؟",
+   "expect": {
+    "operation": "search",
+    "countOnly": true,
+    "absent": [
+     "filters",
+     "folderName",
+     "template"
+    ]
+   }
+  },
+  {
+   "id": "count-per-month",
+   "question": "كم عدد الوثائق التي أنشئت في كل شهر؟",
+   "expect": {
+    "operation": "group"
+   }
+  },
+  {
+   "id": "count-by-template",
+   "question": "كم عدد الوثائق حسب القالب؟",
+   "expect": {
+    "operation": "group"
+   }
+  },
+  {
+   "id": "folder-incoming",
+   "question": "اعرض الوثائق في مجلد الوارد",
+   "expect": {
+    "operation": "search",
+    "folderName": "الوارد"
+   }
+  },
+  {
+   "id": "folder-typo-egyptian",
+   "question": "ما هوا الوثائق داخل فولدر استخراج الحقول و النصوص بالعربي ؟",
+   "expect": {
+    "operation": "search",
+    "folderName": "استخراج الحقول و النصوص بالعربي"
+   },
+   "note": "المجلد tocid 6 في SQL."
+  }
+ ]
+}

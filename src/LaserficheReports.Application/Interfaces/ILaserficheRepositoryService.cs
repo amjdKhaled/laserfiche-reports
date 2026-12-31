@@ -32,6 +32,12 @@ public interface ILaserficheRepositoryService
     Task<RepositoryInfo> GetRepositoryInfoAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Every repository on the active server, read with the signed-in session's token
+    /// (<c>GET /Repositories</c>). Used by the repository picker.
+    /// </summary>
+    Task<IReadOnlyList<RepositoryInfo>> ListRepositoriesAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Tests the connection to the currently configured active repository and returns
     /// a <see cref="ConnectionStatus"/> that is always safe to display in the UI —
     /// it never throws even when the connection fails.

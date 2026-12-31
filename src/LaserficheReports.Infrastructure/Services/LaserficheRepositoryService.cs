@@ -103,6 +103,16 @@ internal sealed class LaserficheRepositoryService : ILaserficheRepositoryService
     }
 
     /// <inheritdoc />
+    public async Task<IReadOnlyList<RepositoryInfo>> ListRepositoriesAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var url = _adapter.BuildRepositoriesUrl();
+        using var client = _httpClientFactory.CreateClient("LaserficheAuthenticated");
+        var body = await GetRepositoryJsonAsync(client, url, cancellationToken).ConfigureAwait(false);
+        return DeserializeRepositories(body, url).Select(r => ToRepositoryInfo(r)).ToList();
+    }
+
+    /// <inheritdoc />
     public async Task<ConnectionStatus> TestConnectionAsync(
         CancellationToken cancellationToken = default)
     {

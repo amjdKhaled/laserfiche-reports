@@ -39,6 +39,19 @@ public class ReportLinksTests
     }
 
     [Fact]
+    public async Task OneReferenceIsReadDirectlyAndHiddenEntriesAreUnavailable()
+    {
+        var folder = new LaserficheReports.Domain.Entities.LFEntry { Id = 10, EntryType = LaserficheReports.Domain.Entities.LFEntryType.Folder };
+        Assert.Same(folder, await ReportLinks.SingleAsync((_, _) => Task.FromResult(folder), 10, default));
+        Assert.Null(await ReportLinks.SingleAsync((_, _) => Task.FromResult(folder), 11, default));
+        foreach (var status in new[] { 403, 404 })
+            Assert.Null(await ReportLinks.SingleAsync((_, _) => throw new LaserficheReports.Domain.Exceptions.LaserficheException("hidden", status), 10, default));
+        // Anything else is a real read failure and still reaches the error handler.
+        await Assert.ThrowsAsync<LaserficheReports.Domain.Exceptions.LaserficheException>(() =>
+            ReportLinks.SingleAsync((_, _) => throw new LaserficheReports.Domain.Exceptions.LaserficheException("down", 503), 10, default));
+    }
+
+    [Fact]
     public void SessionLicenseErrorIsNotReportedAsReadPermissionFailure()
     {
         var error = new LaserficheReports.Domain.Exceptions.LaserficheException("private", 429, "9030");

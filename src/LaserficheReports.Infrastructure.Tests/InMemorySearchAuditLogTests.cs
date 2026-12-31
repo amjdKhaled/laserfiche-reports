@@ -43,6 +43,25 @@ public sealed class InMemorySearchAuditLogTests
         Assert.Equal(0, await log.GetTotalSearchCountAsync("RepoC"));
     }
 
+    private sealed class SaudiClock(DateTimeOffset utc) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => utc;
+        public override TimeZoneInfo LocalTimeZone { get; } =
+            TimeZoneInfo.CreateCustomTimeZone("Saudi", TimeSpan.FromHours(3), "Saudi", "Saudi");
+    }
+
+    [Fact]
+    public async Task SearchesAfterLocalMidnightCountOnTheLocalDay()
+    {
+        // 00:30 in Riyadh is still the day before in UTC: the search belongs to the new local day.
+        var log = new InMemorySearchAuditLog(new SaudiClock(new DateTimeOffset(2026, 12, 20, 21, 30, 0, TimeSpan.Zero)));
+        await log.RecordSearchAsync("RepoA", "alpha");
+        var days = await log.GetSearchesByDayAsync("RepoA", days: 7);
+        Assert.Equal(1, days.Sum(d => d.Count));
+        Assert.Equal("2026-12-21", days.Single(d => d.Count == 1).Date);
+        Assert.Equal(7, days.Count);
+    }
+
     [Fact]
     public async Task SearchesByDay_CountsOnlyOwnRepository()
     {

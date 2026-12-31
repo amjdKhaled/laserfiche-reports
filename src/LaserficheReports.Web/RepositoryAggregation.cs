@@ -21,6 +21,9 @@ internal static class RepositoryAggregation
     internal static void Validate(QueryPlan plan, IEnumerable<LFFieldDefinition> schema)
     {
         if ((plan.GroupFields?.Length ?? 0) > 4 || (plan.Metrics?.Length ?? 0) > 4) throw new ArgumentException("حدد حتى أربعة أبعاد ومقاييس.");
+        // Search results carry no file extension, so a grouping would put every document under an empty name.
+        if ((plan.GroupFields ?? []).Any(g => g.Field == "extension") || (plan.Metrics ?? []).Any(m => m.Field == "extension") || plan.SortField == "extension")
+            throw new ArgumentException("التجميع أو الترتيب حسب نوع الملف غير متاح؛ يمكن التصفية بنوع محدد مثل PDF أو Word.");
         foreach (var group in plan.GroupFields ?? [])
         {
             var type = StructuredRepositoryQuery.TypeOf(group.Field, schema);
@@ -111,7 +114,7 @@ internal static class RepositoryAggregation
             "metric asc" => groups.OrderBy(g => g.Metrics[0]), "group asc" => groups.OrderBy(g => string.Join(" / ", g.Labels)),
             "group desc" => groups.OrderByDescending(g => string.Join(" / ", g.Labels)), _ => groups.OrderByDescending(g => g.Metrics[0])
         };
-        var shown = ordered.Skip((plan.Page - 1) * plan.Limit).Take(plan.Limit).ToArray();
+        var shown = plan.Shown(ordered);
         string Label(AggregateMetric m) => (m.Function switch { "count" => "العدد", "sum" => "المجموع", "average" => "المتوسط", "min" => "الأدنى", "max" => "الأعلى", _ => "عدد القيم المختلفة" }) + (m.Field == null ? "" : " — " + m.Field);
         var headers = dimensions.Select(g => g.Field + (g.Bucket == null ? "" : " / " + g.Bucket)).Concat(metrics.Select(Label)).ToArray();
         var detail = $"حُسبت النتائج من **{result.TotalCount}** إدخال حي. عدد المجموعات: {groups.Length}؛ المعروض: {shown.Length}.";

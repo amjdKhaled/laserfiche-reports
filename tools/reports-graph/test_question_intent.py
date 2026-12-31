@@ -8,6 +8,19 @@ from server import QuestionIntent, planner_schema_for_catalog, plan_reports, val
 from test_graph import FakeModel
 from test_plan_intent_review import review
 
+
+# These cases cover the document-content contract, which stays available behind
+# REPORTS_DOCUMENT_CONTENT=on (off by default since 2026-12-20, see server.document_content_enabled).
+_CONTENT_ON = __import__("unittest.mock", fromlist=["patch"]).patch.dict(__import__("os").environ, {"REPORTS_DOCUMENT_CONTENT": "on"})
+
+
+def setUpModule():
+    _CONTENT_ON.start()
+
+
+def tearDownModule():
+    _CONTENT_ON.stop()
+
 CATALOG = {'fields': [{'name': 'موعد انتهاء السريان - ميلادي', 'fieldType': 'Date'}]}
 
 
@@ -122,7 +135,7 @@ class GroundedInterpretationRegressionTests(unittest.TestCase):
             trace = Path(folder) / 'trace.jsonl'
             result = plan_reports(model, {'question': question, 'catalog': CATALOG, 'history': history},
                                   review_intent=True, interpret_intent=True, trace_path=trace)
-            records = [json.loads(line) for line in trace.read_text().splitlines()]
+            records = [json.loads(line) for line in trace.read_text(encoding="utf-8").splitlines()]
             self.assertEqual(records[0]['payload']['history'], history)
             self.assertEqual(records[1]['stage'], 'QuestionIntent')
             self.assertEqual(records[1]['response'], json.dumps(bad))
