@@ -9,7 +9,7 @@ import unittest
 
 from server import plan_reports
 from test_graph import FakeModel
-from value_grounding import applicable_condition, glossary_conditions
+from value_grounding import applicable_condition, glossary_conditions, ground_field_values
 
 PENDING = ["تم مسح الوثيقة", "تحت الاجراء"]
 CATALOG = {
@@ -117,6 +117,20 @@ class SecrecyTests(unittest.TestCase):
     def test_top_secret_is_its_own_choice(self):
         report = route("كم وثيقة سري للغاية؟")
         self.assertEqual([{"field": "السرية", "operator": "equals", "value": "سري للغاية"}], leaves(report["filters"]))
+
+    def test_a_value_said_with_its_field_searches_that_field_only(self):
+        # The owner's test, 2026-12-31: 1 document instead of the 19 of «السرية» = «عامة».
+        for question, value in (("كم وثيقة عامة في حقل السرية؟", "عامة"), ("كم وثيقة عامة في السرية؟", "عامة"), ("كم وثيقة السرية فيها عامة؟", "عامة"),
+                                ("كم وثيقة السرية = عامة؟", "عامة"), ("كم وثيقة سرية في حقل السرية؟", "سري"), ("كم وثيقة السرية فيها سري للغاية؟", "سري للغاية")):
+            with self.subTest(question):
+                self.assertEqual({"field": "السرية", "operator": "equals", "value": value},
+                                 ground_field_values({"operation": "search", "filters": None}, question, CATALOG)["filters"])
+        either = ground_field_values({"operation": "search", "filters": None}, "الوثائق اللي السرية فيها عامة أو سري للغاية", CATALOG)["filters"]
+        self.assertEqual(("or", [("السرية", "عامة"), ("السرية", "سري للغاية")]), (either["logic"], [(leaf["field"], leaf["value"]) for leaf in either["conditions"]]))
+        either = ground_field_values({"operation": "search", "filters": None}, "الوثائق اللي السرية فيها عامة أو سري", CATALOG)["filters"]
+        self.assertEqual(("or", [("السرية", "عامة"), ("السرية", "سري")]), (either["logic"], [(leaf["field"], leaf["value"]) for leaf in either["conditions"]]))
+        # Without the field the owner's meaning stays: both secrecy fields.
+        self.assertEqual({"logic": "or", "conditions": self.SECRET}, ground_field_values({"operation": "search", "filters": None}, "كم وثيقة سرية؟", CATALOG)["filters"])
 
     def test_secrecy_as_a_field_reference_adds_no_condition(self):
         for question in ("عدد الوثائق حسب السرية", "وش درجة السرية للوثائق", "عدد الوثائق حسب مدى سرية الوثيقة"):

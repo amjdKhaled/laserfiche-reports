@@ -236,6 +236,32 @@ def yes_no_conditions(text, catalog):
     return found
 
 
+def _named_values(text, catalog):
+    """[(start, end, key, [(field, value)], value start, value end)] of a choice said together with its own field: «عامة في
+    حقل السرية», «السرية فيها عامة أو سري». That field alone is meant: «السرية» there is a name, not a request for secret
+    documents, and «عامة» is not «وثيقة عامة» of «مدى سرية الوثيقة» (the owner's test, 2026-12-31: 1 document instead of
+    19). A department keeps the owner's rule of every department field; a negated value is left as it was."""
+    fields = {}
+    for key, pairs in _choices(catalog).items():
+        for field, value in pairs:
+            name = re.sub(r"[*؟?:]", "", _key(field)).strip()
+            if len(name) >= 4 and "ادار" not in name:
+                fields.setdefault(name, {}).setdefault(key, []).append((field, value))
+    found = []
+    for name, choices in fields.items():
+        if name not in text:
+            continue
+        any_choice = "|".join(map(_pattern, sorted(choices, key=len, reverse=True)))
+        for key, pairs in choices.items():
+            for pattern in (r"(?P<value>" + _pattern(key) + r")\s+(?:في\s+(?:حقل\s+)?|بحقل\s+)" + re.escape(name) + r"(?!\w)",
+                            r"(?<!\w)[وف]?(?:حقل\s+)?" + re.escape(name) + r"\s*(?:(?:فيها|فيه|تساوي|يساوي|قيمتها|قيمته)\s+|[=:]\s*)"
+                            r"(?:(?:" + any_choice + r")\s+(?:او\s+|(?=و)))?(?P<value>" + _pattern(key) + r")"):
+                found += [(*match.span(), key, pairs, *match.span("value")) for match in re.finditer(pattern, text) if not re.search(_NEGATED, text[:match.start()])]
+    # «السرية فيها سري للغاية» holds «سري» too: the longest one is meant.
+    found.sort(key=lambda item: item[4] - item[5])
+    return [item for at, item in enumerate(found) if not any(item[4] < other[5] and other[4] < item[5] for other in found[:at])]
+
+
 def value_hits(question, catalog, grounded_names=()):
     """Every List choice the question names, in order: {key, pairs [(field, value)], asked, start, end, negated}.
 
@@ -265,6 +291,10 @@ def value_hits(question, catalog, grounded_names=()):
             # «كم وثيقة أتلفناها؟» (2026-12-31).
             hits += [(*match.span(), key, pairs, match.group(0)) for match in re.finditer(r"(?<!\w)(\w{3,}?)نا(?:ها|ه|هم)?(?!\w)", text)
                      if word_root(match.group(1)) == word_root(done.group(1))]
+    said = _named_values(text, catalog)
+    in_said = lambda low, high: any(low < end and start < high for start, end, *_ in said)
+    hits = [hit for hit in hits if not in_said(*hit[:2])] + [
+        (start, end, key, pairs, text[start:end]) for _, _, key, pairs, start, end in said]
     # The longest phrase wins over a phrase inside it.
     hits.sort(key=lambda hit: hit[0] - hit[1])
     kept = []
@@ -273,7 +303,7 @@ def value_hits(question, catalog, grounded_names=()):
             kept.append(hit)
     short = _short_choices(text, catalog)
     for start, end, key, pairs in _plural_choices(text, catalog) + _passive_choices(text, catalog) + short:
-        if not any(start < other[1] and other[0] < end for other in kept) and not _inside(start, end, names):
+        if not any(start < other[1] and other[0] < end for other in kept) and not _inside(start, end, names) and not in_said(start, end):
             kept.append((start, end, key, pairs, text[start:end]))
     # «إدارة الموارد البشرية» is also «الموارد البشرية» of the other department fields (the owner's decision of
     # 2026-12-20: every department field that holds the value).
@@ -518,6 +548,7 @@ def glossary_conditions(question, catalog, glossary=None, negated=False):
     groups by the field, it asks for no secret documents) or belongs to another field the question names."""
     text = _key(question)
     names = _field_name_spans(text, catalog)
+    said = _named_values(text, catalog)
     found = []
     for term in GLOSSARY if glossary is None else glossary:
         condition = applicable_condition(term.get("condition"), catalog)
@@ -529,6 +560,7 @@ def glossary_conditions(question, catalog, glossary=None, negated=False):
         for word in term.get("words") or []:
             # Every place of the word: «المؤرشفة وغير المؤرشفة» says it both ways (2026-12-31).
             match = next((m for m in re.finditer(_pattern(word), text) if not _inside(*m.span(), names) and
+                          not any(m.start() < end and start < m.end() for start, end, *_ in said) and
                           bool(re.search(_NEGATED_HERE if negated else _NEGATED, text[:m.start()] if negated else re.sub(
                               r"(?<!\w)[وفلب]{0,2}" + _NEGATORS + r"\s+" + _pattern(word), " ", text[:m.start()]))) == negated), None)
             if (not match or
